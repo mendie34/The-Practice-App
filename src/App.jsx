@@ -532,9 +532,12 @@ function flattenShots(sessions) {
           target: sh.target,
           actual: sh.actual,
           signedMiss: sh.actual - sh.target, // negative = short of pin, positive = long
-          diff: sh.diff,
+          depth: sh.actual - sh.target, // same as signedMiss — named to pair with `off`
+          off: sh.offline, // signed yards, negative = left; undefined when left/right wasn't tracked
+          diff: sh.diff, // straight-line yards from the pin (carry error + offline combined)
+          sgCarry: sgForApproachShot(sh.target, sh.actual, 0), // SG if only carry counted
           missPct: sh.target ? (sh.diff / sh.target) * 100 : 0,
-          sg: sgForApproachShot(sh.target, sh.actual),
+          sg: sgForApproachShot(sh.target, sh.actual, sh.offline),
           bucket: bucketFor(sh.target),
         });
       });
@@ -873,11 +876,20 @@ function sessionTrendData(sessions, filterMin, filterMax) {
         dateLabel: new Date(s.date).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
         avgMissPct: avg(shots.map((sh) => (sh.target ? (sh.diff / sh.target) * 100 : 0))),
         avgMissYds: avg(shots.map((sh) => sh.diff)),
-        avgSG: avg(shots.map((sh) => sgForApproachShot(sh.target, sh.actual))),
+        avgSG: avg(shots.map((sh) => sgForApproachShot(sh.target, sh.actual, sh.offline))),
         // Live-computed from the currently active baseline, same as everywhere else this scoring
         // appears — so this trend re-shapes immediately if the player changes baseline later, no
         // stored/frozen values to go stale.
-        roundToPar: shots.reduce((a, sh) => a + scoreForDistanceShot(sh.target, sh.actual), 0),
+        roundToPar: shots.reduce((a, sh) => a + scoreForDistanceShot(sh.target, sh.actual, sh.offline), 0),
+        // Direction trends — only shots that actually logged left/right; null when a session has none.
+        avgLine: (() => {
+          const t = shots.filter((sh) => sh.offline !== undefined);
+          return t.length ? avg(t.map((sh) => sh.offline)) : null;
+        })(),
+        lineCost: (() => {
+          const t = shots.filter((sh) => sh.offline !== undefined);
+          return t.length ? avg(t.map((sh) => sgForApproachShot(sh.target, sh.actual, 0) - sgForApproachShot(sh.target, sh.actual, sh.offline))) : null;
+        })(),
         shotCount: shots.length,
       };
     })
@@ -1125,8 +1137,10 @@ function pgaBaselineApproach(yds) {
 // - the shot always ends up on the green (the miss distance is converted to feet and run through
 //   the putting baseline, rather than a separate around-the-green/rough baseline)
 // SG = baseline(start distance) - baseline(distance remaining) - 1
-function sgForApproachShot(targetYds, actualYds) {
-  const missYds = Math.abs(actualYds - targetYds);
+function sgForApproachShot(targetYds, actualYds, offlineYds = 0) {
+  // Distance from the pin = carry error and offline distance combined (Pythagoras), so a shot that
+  // carries the exact number but finishes well left/right is still scored as a real miss.
+  const missYds = Math.hypot(actualYds - targetYds, offlineYds || 0);
   const missFt = missYds * 3;
   return pgaBaselineApproach(targetYds) - pgaBaselinePutts(missFt) - 1 - currentOffsets.approach;
 }
@@ -1209,17 +1223,17 @@ const DISTANCE_SCORE_BAND_SETS = {
 // Kept in sync with the active baseline via applyBaseline() above, same pattern as currentOffsets.
 let currentDistanceScoreBands = DISTANCE_SCORE_BAND_SETS.tour;
 
-function distanceScoreBand(targetYds, actualYds) {
-  const missPct = targetYds > 0 ? (Math.abs(actualYds - targetYds) / targetYds) * 100 : 0;
+function distanceScoreBand(targetYds, actualYds, offlineYds = 0) {
+  const missPct = targetYds > 0 ? (Math.hypot(actualYds - targetYds, offlineYds || 0) / targetYds) * 100 : 0;
   return currentDistanceScoreBands.find((b) => missPct <= b.maxMissPct);
 }
 
-function scoreForDistanceShot(targetYds, actualYds) {
-  return distanceScoreBand(targetYds, actualYds).score;
+function scoreForDistanceShot(targetYds, actualYds, offlineYds = 0) {
+  return distanceScoreBand(targetYds, actualYds, offlineYds).score;
 }
 
-function labelForDistanceShot(targetYds, actualYds) {
-  return distanceScoreBand(targetYds, actualYds).label;
+function labelForDistanceShot(targetYds, actualYds, offlineYds = 0) {
+  return distanceScoreBand(targetYds, actualYds, offlineYds).label;
 }
 
 // Standard golf to-par formatting: 0 -> "E", positive -> "+n", negative -> "-n".
@@ -1313,10 +1327,11 @@ function DistanceScoreInfoModal({ onClose }) {
           PAR SCORING
         </div>
         <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 12, color: COLORS.cream, lineHeight: 1.55, marginTop: 8 }}>
-          Each shot is scored on how close it landed to your target, as a percentage of that
-          target distance — so the same bands work fairly whether you're hitting a wedge or a
-          long iron. It's a separate measure from strokes gained: this is "did you hit your
-          number," not shot value. Miss direction (long or short) doesn't matter.
+          Each shot is scored on how close it finished to the pin, as a percentage of the target
+          distance — so the same bands work fairly whether you're hitting a wedge or a long iron.
+          When you track left/right, the distance from the pin combines your carry miss and how far
+          offline you finished, so a shot that carries the exact number but ends up well left or
+          right still counts as a miss. Long or short, left or right all score the same.
         </div>
         <div
           style={{
@@ -2704,6 +2719,11 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
   const [rangeSessionFeedback, setRangeSessionFeedback] = useState(null);
   const [currentTarget, setCurrentTarget] = useState(null);
   const [actualInput, setActualInput] = useState("");
+  // Left/right dispersion tracking for Distance Control: chosen on the setup screen, saved with the
+  // active session so a resumed session keeps the same mode.
+  const [trackLateral, setTrackLateral] = useState(true);
+  const [offlineInput, setOfflineInput] = useState("");
+  const [offlineSide, setOfflineSide] = useState(null); // "L" | "R" | null
   const [history, setHistory] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [storageError, setStorageError] = useState(false);
@@ -3168,9 +3188,11 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
     setShots([]);
     setCurrentTarget(target);
     setActualInput("");
+    setOfflineInput("");
+    setOfflineSide(null);
     setCurrentSessionMode(rangeTrackingMode);
     setScreen("practice");
-    persistActiveSession({ shotCount, minDist, maxDist, shots: [], currentTarget: target, mode: rangeTrackingMode });
+    persistActiveSession({ shotCount, minDist, maxDist, shots: [], currentTarget: target, mode: rangeTrackingMode, track: trackLateral });
   }
 
   function resumeSession() {
@@ -3181,6 +3203,9 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
     setShots(activeSaved.shots);
     setCurrentTarget(activeSaved.currentTarget);
     setActualInput("");
+    setOfflineInput("");
+    setOfflineSide(null);
+    setTrackLateral(activeSaved.track === true);
     setCurrentSessionMode(activeSaved.mode || "distance");
     setScreen("practice");
   }
@@ -3192,10 +3217,20 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
   function submitShot() {
     const actual = unitToYds(parseFloat(actualInput), units);
     if (isNaN(actual) || actual < 0) return;
-    const diff = Math.abs(actual - currentTarget);
-    const newShots = [...shots, { target: currentTarget, actual, diff }];
+    // Left/right: typed as a positive distance + a Left/Right tab; stored signed (negative = left).
+    // Blank offline = on line. `diff` is the straight-line distance from the pin (carry + line).
+    let offline;
+    if (trackLateral) {
+      const offYds = Math.abs(unitToYds(parseFloat(offlineInput) || 0, units));
+      if (offYds > 0 && !offlineSide) return; // need a side for a real miss
+      offline = offYds === 0 ? 0 : offlineSide === "L" ? -offYds : offYds;
+    }
+    const diff = Math.hypot(actual - currentTarget, offline || 0);
+    const newShots = [...shots, { target: currentTarget, actual, diff, ...(trackLateral ? { offline } : {}) }];
     setShots(newShots);
     setActualInput("");
+    setOfflineInput("");
+    setOfflineSide(null);
     // Keep the numeric keypad open for the next shot rather than making the user tap the
     // field again every time — refocus happens synchronously within this same tap/click, which
     // is what lets mobile browsers keep the keyboard up instead of dismissing it.
@@ -3206,7 +3241,7 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
     } else {
       const nextTarget = randomTarget(minDist, maxDist);
       setCurrentTarget(nextTarget);
-      persistActiveSession({ shotCount, minDist, maxDist, shots: newShots, currentTarget: nextTarget, mode: "distance" });
+      persistActiveSession({ shotCount, minDist, maxDist, shots: newShots, currentTarget: nextTarget, mode: "distance", track: trackLateral });
     }
   }
 
@@ -3219,7 +3254,7 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
     } else {
       const nextTarget = randomTarget(minDist, maxDist);
       setCurrentTarget(nextTarget);
-      persistActiveSession({ shotCount, minDist, maxDist, shots: newShots, currentTarget: nextTarget, mode: "rating" });
+      persistActiveSession({ shotCount, minDist, maxDist, shots: newShots, currentTarget: nextTarget, mode: "rating", track: trackLateral });
     }
   }
 
@@ -3234,6 +3269,7 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
       shots: newShots,
       currentTarget,
       mode: updatedShot.rating !== undefined ? "rating" : "distance",
+      track: trackLateral,
     });
   }
 
@@ -3251,6 +3287,7 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
       shotCount: finalShots.length,
       minDist,
       maxDist,
+      trackedLateral: !isRatingMode && finalShots.some((s) => s.offline !== undefined),
       shots: finalShots,
       ...(isRatingMode
         ? { avgRating: avg(finalShots.map((s) => s.rating)) }
@@ -3265,7 +3302,7 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
     const comparable = newHistory.filter((s) => (isRatingMode ? s.mode === "rating" : s.mode !== "rating"));
     const metricFn = isRatingMode
       ? (s) => avg(s.shots.map((sh) => sh.rating))
-      : (s) => avg(s.shots.map((sh) => sgForApproachShot(sh.target, sh.actual)));
+      : (s) => avg(s.shots.map((sh) => sgForApproachShot(sh.target, sh.actual, sh.offline)));
     const valueFmt = isRatingMode ? (v) => `${v.toFixed(1)}/5` : formatSG;
     setRangeSessionFeedback(buildSessionFeedback(rankSession(session.id, comparable, metricFn), valueFmt));
 
@@ -4522,8 +4559,9 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
     setScreen("teeAccuracyPractice");
   }
 
-  function submitTeeShot(hit) {
-    const newShots = [...teeShots, { club: teeCurrentClub, hit }];
+  // `miss` is "L" or "R" for a missed fairway (undefined for a hit).
+  function submitTeeShot(hit, miss) {
+    const newShots = [...teeShots, { club: teeCurrentClub, hit, ...(hit ? {} : miss ? { miss } : {}) }];
     setTeeShots(newShots);
     if (newShots.length >= teeShotCount) {
       finishTeeSession(newShots);
@@ -5348,6 +5386,9 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
             maxDist={maxDist}
             setMinDist={setMinDist}
             setMaxDist={setMaxDist}
+            trackLateral={trackLateral}
+            setTrackLateral={setTrackLateral}
+            showTrackToggle={rangeTrackingMode !== "rating"}
             onStart={startSession}
             activeSaved={activeSaved}
             onResume={resumeSession}
@@ -5370,6 +5411,11 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
             maxDist={maxDist}
             actualInput={actualInput}
             setActualInput={setActualInput}
+            trackLateral={trackLateral}
+            offlineInput={offlineInput}
+            setOfflineInput={setOfflineInput}
+            offlineSide={offlineSide}
+            setOfflineSide={setOfflineSide}
             onSubmit={submitShot}
             onSubmitRating={submitRating}
             runningTotal={runningTotal}
@@ -6467,6 +6513,9 @@ function SetupScreen({
   maxDist,
   setMinDist,
   setMaxDist,
+  trackLateral,
+  setTrackLateral,
+  showTrackToggle = true,
   onStart,
   activeSaved,
   onResume,
@@ -6564,6 +6613,21 @@ function SetupScreen({
         )}
       </Card>
 
+      {showTrackToggle && (
+      <Card style={{ marginTop: 10 }}>
+        <SectionLabel>Track left to right dispersion</SectionLabel>
+        <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+          <PillOption label="YES" active={trackLateral} onClick={() => setTrackLateral(true)} />
+          <PillOption label="NO" active={!trackLateral} onClick={() => setTrackLateral(false)} />
+        </div>
+        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 10, color: COLORS.creamDim, marginTop: 8, lineHeight: 1.45 }}>
+          {trackLateral
+            ? "Each shot asks for your carry AND how far offline (left or right). Scoring and strokes gained use the real distance from the pin."
+            : "Carry distance only — scoring works exactly as it always has."}
+        </div>
+      </Card>
+      )}
+
       <button
         onClick={onStart}
         disabled={invalidRange}
@@ -6604,6 +6668,13 @@ function SetupScreen({
 }
 
 function NumberField({ label, value, onChange }) {
+  // Keep what's being typed as text so clearing the box (or typing over a 0) doesn't snap back to
+  // "0" and turn "100" into "0100". The parent still gets a clean number on every keystroke.
+  const [text, setText] = useState(String(value));
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!focused.current) setText(String(value));
+  }, [value]);
   return (
     <div style={{ flex: 1 }}>
       <div style={{ fontSize: 11, color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", marginBottom: 4 }}>
@@ -6612,8 +6683,21 @@ function NumberField({ label, value, onChange }) {
       <input
         type="number"
         inputMode="numeric"
-        value={value}
-        onChange={(e) => onChange(parseInt(e.target.value || "0", 10))}
+        value={text}
+        placeholder="0"
+        onFocus={(e) => {
+          focused.current = true;
+          e.target.select();
+        }}
+        onBlur={() => {
+          focused.current = false;
+          setText(String(value));
+        }}
+        onChange={(e) => {
+          setText(e.target.value);
+          const n = parseInt(e.target.value, 10);
+          onChange(isNaN(n) ? 0 : n);
+        }}
         style={{
           width: "100%",
           background: COLORS.turfDark,
@@ -6690,6 +6774,11 @@ function PracticeScreen({
   maxDist,
   actualInput,
   setActualInput,
+  trackLateral,
+  offlineInput,
+  setOfflineInput,
+  offlineSide,
+  setOfflineSide,
   onSubmit,
   onSubmitRating,
   runningTotal,
@@ -6777,48 +6866,132 @@ function PracticeScreen({
           </div>
         ) : (
           <div style={{ marginTop: 14 }}>
-            <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", marginBottom: 5 }}>
+            <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: DISP_FONT, marginBottom: 5 }}>
               YOUR CARRY ({unitLabel.toUpperCase()})
             </div>
-            <div style={{ display: "flex", gap: 8 }}>
-              <input
-                ref={inputRef}
-                type="number"
-                inputMode="decimal"
-                value={actualInput}
-                onChange={(e) => setActualInput(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && onSubmit()}
-                placeholder="0"
-                style={{
-                  flex: 1,
-                  background: COLORS.turfDark,
-                  border: `1px solid ${COLORS.creamDim}33`,
-                  borderRadius: 8,
-                  color: COLORS.cream,
-                  fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                  fontSize: 24,
-                  padding: "7px 12px",
-                  boxSizing: "border-box",
-                }}
-              />
-              <button
-                onClick={onSubmit}
-                disabled={actualInput === ""}
-                style={{
-                  padding: "0 18px",
-                  borderRadius: 8,
-                  border: "none",
-                  background: actualInput === "" ? `${COLORS.fairway}66` : COLORS.fairway,
-                  color: COLORS.cream,
-                  fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                  fontSize: 16,
-                  letterSpacing: 1,
-                  cursor: actualInput === "" ? "not-allowed" : "pointer",
-                }}
-              >
-                LOG
-              </button>
-            </div>
+            {(() => {
+              const carryInputStyle = {
+                flex: 1,
+                minWidth: 0,
+                width: "100%",
+                background: COLORS.turfDark,
+                border: `1px solid ${COLORS.creamDim}33`,
+                borderRadius: 8,
+                color: COLORS.cream,
+                fontFamily: DISP_FONT,
+                fontSize: 24,
+                padding: "7px 12px",
+                boxSizing: "border-box",
+              };
+              const offNum = parseFloat(offlineInput) || 0;
+              const needSide = trackLateral && offNum > 0 && !offlineSide;
+              const canLog = actualInput !== "" && !needSide;
+              const carryInput = (
+                <input
+                  ref={inputRef}
+                  type="number"
+                  inputMode="decimal"
+                  value={actualInput}
+                  onChange={(e) => setActualInput(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && canLog && onSubmit()}
+                  placeholder="0"
+                  style={carryInputStyle}
+                />
+              );
+              const logBtn = (extra) => (
+                <button
+                  onClick={onSubmit}
+                  disabled={!canLog}
+                  style={{
+                    borderRadius: 8,
+                    border: "none",
+                    background: canLog ? COLORS.fairway : `${COLORS.fairway}66`,
+                    color: COLORS.cream,
+                    fontFamily: DISP_FONT,
+                    fontSize: 16,
+                    letterSpacing: 1,
+                    cursor: canLog ? "pointer" : "not-allowed",
+                    ...extra,
+                  }}
+                >
+                  LOG
+                </button>
+              );
+              if (!trackLateral) {
+                return (
+                  <div style={{ display: "flex", gap: 8 }}>
+                    {carryInput}
+                    {logBtn({ padding: "0 18px" })}
+                  </div>
+                );
+              }
+              const carryNum = parseFloat(actualInput);
+              const offSigned = offlineSide === "L" ? -offNum : offNum;
+              const preview =
+                actualInput !== "" && !isNaN(carryNum)
+                  ? (() => {
+                      const a = unitToYds(carryNum, units);
+                      const o = unitToYds(offSigned, units);
+                      return {
+                        prox: Math.hypot(a - currentTarget, o),
+                        sg: sgForApproachShot(currentTarget, a, o),
+                        band: distanceScoreBand(currentTarget, a, o),
+                      };
+                    })()
+                  : null;
+              const sideBtn = (k, label) => (
+                <button
+                  onClick={() => setOfflineSide(k)}
+                  style={{
+                    flex: 1,
+                    padding: "11px 0",
+                    borderRadius: 10,
+                    border: offlineSide === k ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}44`,
+                    background: offlineSide === k ? COLORS.fairway : "transparent",
+                    color: offlineSide === k ? COLORS.cream : COLORS.creamDim,
+                    fontFamily: DISP_FONT,
+                    fontSize: 15,
+                    letterSpacing: 1,
+                    cursor: "pointer",
+                  }}
+                >
+                  {label}
+                </button>
+              );
+              return (
+                <>
+                  <div style={{ display: "flex" }}>{carryInput}</div>
+                  <div style={{ marginTop: 14, paddingTop: 12, borderTop: `1px solid ${COLORS.creamDim}22` }}>
+                    <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: DISP_FONT, marginBottom: 5 }}>
+                      DISTANCE OFFLINE ({unitLabel.toUpperCase()}) <span style={{ opacity: 0.7 }}>· leave blank if on line</span>
+                    </div>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      value={offlineInput}
+                      onChange={(e) => setOfflineInput(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && canLog && onSubmit()}
+                      placeholder="0"
+                      style={carryInputStyle}
+                    />
+                    <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: DISP_FONT, margin: "10px 0 6px" }}>WHICH SIDE?</div>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      {sideBtn("L", "◄ LEFT")}
+                      {sideBtn("R", "RIGHT ►")}
+                    </div>
+                    {needSide && <div style={{ color: COLORS.flag, fontSize: 11, marginTop: 6, fontFamily: DISP_FONT }}>Pick Left or Right for this miss.</div>}
+                  </div>
+                  {preview && (
+                    <div style={{ marginTop: 10, fontFamily: DISP_FONT, fontSize: 12, color: COLORS.creamDim, background: `${COLORS.turfDark}99`, borderRadius: 8, padding: "7px 10px" }}>
+                      → <b style={{ color: COLORS.cream }}>{fmtPinDist(preview.prox, units)} from the pin</b> ·{" "}
+                      <b style={{ color: toParColor(preview.band.score) }}>{preview.band.label}</b> · SG{" "}
+                      <b style={{ color: sgRagColor(preview.sg) }}>{formatSG(preview.sg)}</b>
+                    </div>
+                  )}
+                  {logBtn({ width: "100%", marginTop: 12, padding: "13px 0", fontSize: 18, letterSpacing: 2, borderRadius: 10 })}
+                </>
+              );
+            })()}
           </div>
         )}
       </Card>
@@ -6836,10 +7009,17 @@ function PracticeScreen({
         <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
           <StatBox
             label="AVG SG / SHOT"
-            value={shots.length ? formatSG(avg(shots.map((s) => sgForApproachShot(s.target, s.actual)))) : "—"}
-            valueColor={shots.length ? sgRagColor(avg(shots.map((s) => sgForApproachShot(s.target, s.actual)))) : COLORS.cream}
+            value={shots.length ? formatSG(avg(shots.map((s) => sgForApproachShot(s.target, s.actual, s.offline)))) : "—"}
+            valueColor={shots.length ? sgRagColor(avg(shots.map((s) => sgForApproachShot(s.target, s.actual, s.offline)))) : COLORS.cream}
           />
-          <StatBox label="AVG MISS" value={`${fmt1(ydsToUnit(runningAvg, units))}${unitLabel}`} />
+          <StatBox label="AVG FROM PIN" value={fmtPinDist(runningAvg, units)} />
+        </div>
+      )}
+
+      {!isRating && trackLateral && shots.length > 0 && (
+        <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
+          <StatBox label="AVG CARRY MISS" value={`${fmt1(ydsToUnit(avg(shots.map((s) => Math.abs(s.actual - s.target))), units))}${unitLabel}`} />
+          <StatBox label="AVG LINE" value={dispDirText(avg(shots.map((s) => s.offline || 0)), "left", "right", units)} />
         </div>
       )}
 
@@ -6856,12 +7036,12 @@ function PracticeScreen({
               label="PREVIOUS SHOT"
               value={
                 shots.length
-                  ? labelForDistanceShot(shots[shots.length - 1].target, shots[shots.length - 1].actual)
+                  ? labelForDistanceShot(shots[shots.length - 1].target, shots[shots.length - 1].actual, shots[shots.length - 1].offline)
                   : "—"
               }
               valueColor={
                 shots.length
-                  ? toParColor(scoreForDistanceShot(shots[shots.length - 1].target, shots[shots.length - 1].actual))
+                  ? toParColor(scoreForDistanceShot(shots[shots.length - 1].target, shots[shots.length - 1].actual, shots[shots.length - 1].offline))
                   : COLORS.cream
               }
             />
@@ -6869,12 +7049,12 @@ function PracticeScreen({
               label="ROUND TO PAR"
               value={
                 shots.length
-                  ? formatToPar(shots.reduce((a, s) => a + scoreForDistanceShot(s.target, s.actual), 0))
+                  ? formatToPar(shots.reduce((a, s) => a + scoreForDistanceShot(s.target, s.actual, s.offline), 0))
                   : "E"
               }
               valueColor={
                 shots.length
-                  ? toParColor(shots.reduce((a, s) => a + scoreForDistanceShot(s.target, s.actual), 0))
+                  ? toParColor(shots.reduce((a, s) => a + scoreForDistanceShot(s.target, s.actual, s.offline), 0))
                   : COLORS.cream
               }
             />
@@ -6933,6 +7113,7 @@ function StatBox({ label, value, valueColor }) {
 
 function ShotLog({ shots, units, onEditShot }) {
   const unitLabel = longUnitLabel(units);
+  const hasLat = shots.some((s) => s.offline !== undefined);
   return (
     <div
       style={{
@@ -6947,7 +7128,8 @@ function ShotLog({ shots, units, onEditShot }) {
         <div style={{ width: 24 }}>#</div>
         <div style={{ flex: 1 }}>TARGET</div>
         <div style={{ flex: 1 }}>ACTUAL</div>
-        <div style={{ width: 50, textAlign: "right" }}>MISS</div>
+        {hasLat && <div style={{ width: 52, textAlign: "right" }}>OFFLINE</div>}
+        <div style={{ width: 50, textAlign: "right" }}>PIN</div>
         <div style={{ width: 50, textAlign: "right" }}>SG</div>
         <div style={{ width: 36, textAlign: "right" }}>PAR</div>
       </div>
@@ -6957,11 +7139,11 @@ function ShotLog({ shots, units, onEditShot }) {
             shot and numbering doesn't shift around as you keep hitting. */}
         {shots.map((s, i) => i).reverse().map((i) => {
           const s = shots[i];
-          const sg = sgForApproachShot(s.target, s.actual);
+          const sg = sgForApproachShot(s.target, s.actual, s.offline);
           // Par/Birdie/Eagle score, computed live from the currently active baseline's bands —
           // same as SG above, this is never stored, so it recolors historical shots if the
           // player later changes their baseline in Settings.
-          const parScore = scoreForDistanceShot(s.target, s.actual);
+          const parScore = scoreForDistanceShot(s.target, s.actual, s.offline);
           return (
             <div
               key={i}
@@ -6983,9 +7165,13 @@ function ShotLog({ shots, units, onEditShot }) {
                 {fmt1(ydsToUnit(s.actual, units))}
                 {unitLabel}
               </div>
+              {hasLat && (
+                <div style={{ width: 52, textAlign: "right", color: s.offline === undefined ? COLORS.creamDim : s.offline === 0 ? COLORS.cream : s.offline < 0 ? COLORS.flag : COLORS.sand }}>
+                  {s.offline === undefined ? "—" : s.offline === 0 ? "0" : `${fmt1(ydsToUnit(Math.abs(s.offline), units))}${s.offline < 0 ? "L" : "R"}`}
+                </div>
+              )}
               <div style={{ width: 50, textAlign: "right", color: ragColor(ragStatus(s.diff, s.target)) }}>
-                {fmt1(ydsToUnit(s.diff, units))}
-                {unitLabel}
+                {fmtPinDist(s.diff, units)}
               </div>
               <div style={{ width: 50, textAlign: "right", color: sgRagColor(sg) }}>{formatSG(sg)}</div>
               <div style={{ width: 36, textAlign: "right", color: toParColor(parScore) }}>{formatToPar(parScore)}</div>
@@ -7131,9 +7317,9 @@ function SummaryScreen({ shots, minDist, maxDist, onNewSession, storageError, un
   const average = avg(shots.map((s) => s.diff));
   const best = shots.reduce((b, s) => (s.diff < b.diff ? s : b), shots[0]);
   const worst = shots.reduce((w, s) => (s.diff > w.diff ? s : w), shots[0]);
-  const avgSG = avg(shots.map((s) => sgForApproachShot(s.target, s.actual)));
-  const totalSG = shots.reduce((a, s) => a + sgForApproachShot(s.target, s.actual), 0);
-  const roundToPar = shots.reduce((a, s) => a + scoreForDistanceShot(s.target, s.actual), 0);
+  const avgSG = avg(shots.map((s) => sgForApproachShot(s.target, s.actual, s.offline)));
+  const totalSG = shots.reduce((a, s) => a + sgForApproachShot(s.target, s.actual, s.offline), 0);
+  const roundToPar = shots.reduce((a, s) => a + scoreForDistanceShot(s.target, s.actual, s.offline), 0);
 
   return (
     <div>
@@ -7150,8 +7336,8 @@ function SummaryScreen({ shots, minDist, maxDist, onNewSession, storageError, un
           <StatBox label="AVG SG / SHOT" value={formatSG(avgSG)} valueColor={sgRagColor(avgSG)} />
         </div>
         <div style={{ display: "flex", gap: 10, marginTop: 8 }}>
-          <StatBox label="TOTAL MISS" value={`${fmt1(ydsToUnit(total, units))}${unitLabel}`} />
-          <StatBox label="AVG MISS" value={`${fmt1(ydsToUnit(average, units))}${unitLabel}`} />
+          <StatBox label="TOTAL FROM PIN" value={fmtPinDist(total, units)} />
+          <StatBox label="AVG FROM PIN" value={fmtPinDist(average, units)} />
         </div>
         <div style={{ display: "flex", alignItems: "center", marginTop: 8 }}>
           <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", letterSpacing: 1 }}>
@@ -7165,27 +7351,42 @@ function SummaryScreen({ shots, minDist, maxDist, onNewSession, storageError, un
         <div style={{ display: "flex", gap: 10, marginTop: 8 }}>
           <StatBox
             label="BEST SHOT"
-            value={`${fmt1(ydsToUnit(best.diff, units))}${unitLabel}`}
+            value={fmtPinDist(best.diff, units)}
             valueColor={ragColor(ragStatus(best.diff, best.target))}
           />
           <StatBox
             label="WORST SHOT"
-            value={`${fmt1(ydsToUnit(worst.diff, units))}${unitLabel}`}
+            value={fmtPinDist(worst.diff, units)}
             valueColor={ragColor(ragStatus(worst.diff, worst.target))}
           />
         </div>
       </Card>
 
-      <Card style={{ marginTop: 10 }}>
-        <SectionLabel>Short vs long of the pin</SectionLabel>
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 10, color: COLORS.creamDim, marginTop: 2, marginBottom: 10 }}>
-          Each dot is one shot, colored by its own strokes gained
-        </div>
-        <ShotDispersionChart
-          rows={shots.map((s) => ({ target: s.target, signedMiss: s.actual - s.target, sg: sgForApproachShot(s.target, s.actual), bucket: bucketFor(s.target) }))}
-          units={units}
-        />
-      </Card>
+      {shots.some((s) => s.offline !== undefined) ? (
+        <>
+          <Card style={{ marginTop: 10 }}>
+            <SectionLabel>Where the shots finished</SectionLabel>
+            <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, marginTop: 2, marginBottom: 10 }}>
+              Each dot is one shot, colored by its own strokes gained
+            </div>
+            <ShotPatternChart rows={flattenShots([{ date: new Date().toISOString(), shots }])} units={units} />
+          </Card>
+          <div style={{ marginTop: 10 }}>
+            <DispersionTendencyCard rows={flattenShots([{ date: new Date().toISOString(), shots }])} units={units} title="This session's tendency" />
+          </div>
+        </>
+      ) : (
+        <Card style={{ marginTop: 10 }}>
+          <SectionLabel>Short vs long of the pin</SectionLabel>
+          <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 10, color: COLORS.creamDim, marginTop: 2, marginBottom: 10 }}>
+            Each dot is one shot, colored by its own strokes gained
+          </div>
+          <ShotDispersionChart
+            rows={shots.map((s) => ({ target: s.target, signedMiss: s.actual - s.target, sg: sgForApproachShot(s.target, s.actual), bucket: bucketFor(s.target) }))}
+            units={units}
+          />
+        </Card>
+      )}
 
       <div style={{ marginTop: 10 }}>
         <SectionLabel>Full log</SectionLabel>
@@ -7296,6 +7497,230 @@ function BucketRow({ bucket, showImprovement }) {
       </div>
     </div>
   );
+}
+
+// ===== Left/right dispersion (Distance Control) + Tee Accuracy miss side — shared components =====
+// Distance from the pin now combines carry error AND offline distance (Pythagoras). Shots store
+// `offline` (signed yards, negative = left) and `diff` = straight-line yards from the pin. Shots
+// logged before this feature (or with tracking off) have no `offline` and behave exactly as before.
+const DISP_FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+const LINE_TOL_YDS = 2; // within 2y counts as "on line" / "pin high"
+
+// Pin distances are shown in feet (metres in metric mode) — inputs elsewhere stay in yards.
+function fmtPinDist(yds, units) {
+  return `${ftToUnitRound(yds * 3, units)}${shortUnitLabel(units)}`;
+}
+
+function dispDirText(valYds, negWord, posWord, units) {
+  if (Math.abs(valYds) < 0.5) return "on line";
+  return `${fmt1(ydsToUnit(Math.abs(valYds), units))}${longUnitLabel(units)} ${valYds < 0 ? negWord : posWord}`;
+}
+
+// rows come from flattenShots(): {depth, off (undefined if not tracked), diff, sg, sgCarry, target, bucket}
+function dispersionTendency(rows) {
+  const t = rows.filter((r) => r.off !== undefined);
+  const n = t.length;
+  if (!n) return null;
+  const pct = (f) => (t.filter(f).length / n) * 100;
+  const meanDepth = avg(t.map((r) => r.depth));
+  const meanOff = avg(t.map((r) => r.off));
+  return {
+    n,
+    meanDepth,
+    meanOff,
+    short: pct((r) => r.depth < -LINE_TOL_YDS),
+    pinHigh: pct((r) => Math.abs(r.depth) <= LINE_TOL_YDS),
+    long: pct((r) => r.depth > LINE_TOL_YDS),
+    left: pct((r) => r.off < -LINE_TOL_YDS),
+    online: pct((r) => Math.abs(r.off) <= LINE_TOL_YDS),
+    right: pct((r) => r.off > LINE_TOL_YDS),
+    avgProx: avg(t.map((r) => r.diff)),
+    avgCarryErr: avg(t.map((r) => Math.abs(r.depth))),
+    avgOffAbs: avg(t.map((r) => Math.abs(r.off))),
+    // strokes per shot lost to direction: SG if only carry counted, minus actual SG
+    lineCost: avg(t.map((r) => r.sgCarry - r.sg)),
+  };
+}
+
+function DispersionSplitBar({ left, mid, right, labels, colors }) {
+  const seg = (w, col) => (
+    <div style={{ width: `${w}%`, background: col, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: DISP_FONT, fontSize: 11, color: COLORS.turfDark, fontWeight: 700, minWidth: w > 0 ? 2 : 0, overflow: "hidden" }}>
+      {w >= 9 ? `${Math.round(w)}%` : ""}
+    </div>
+  );
+  return (
+    <div>
+      <div style={{ display: "flex", height: 26, borderRadius: 7, overflow: "hidden", gap: 2 }}>
+        {seg(left, colors[0])}
+        {seg(mid, colors[1])}
+        {seg(right, colors[2])}
+      </div>
+      <div style={{ display: "flex", justifyContent: "space-between", fontFamily: DISP_FONT, fontSize: 9, color: COLORS.creamDim, marginTop: 3 }}>
+        <span>{labels[0]}</span>
+        <span>{labels[1]}</span>
+        <span>{labels[2]}</span>
+      </div>
+    </div>
+  );
+}
+
+function DispersionTendencyCard({ rows, units, title = "Miss tendency" }) {
+  const t = dispersionTendency(rows);
+  if (!t) return null;
+  const biggest = Math.abs(t.meanOff) >= Math.abs(t.meanDepth) ? "line" : "distance";
+  const lineColor = t.lineCost > 0.1 ? COLORS.flag : t.lineCost > 0.05 ? COLORS.sand : COLORS.fairwayLight;
+  return (
+    <Card style={{ marginBottom: 14 }}>
+      <SectionLabel>{title}</SectionLabel>
+      <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, marginTop: 2 }}>
+        {t.n} shots with direction logged · on line / pin high = within {fmt1(ydsToUnit(LINE_TOL_YDS, units))}{longUnitLabel(units)}
+      </div>
+      <div style={{ marginTop: 12 }}>
+        <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, letterSpacing: 1, marginBottom: 4 }}>LEFT / RIGHT</div>
+        <DispersionSplitBar left={t.left} mid={t.online} right={t.right} labels={["LEFT", "ON LINE", "RIGHT"]} colors={[COLORS.flag, COLORS.fairway, COLORS.sand]} />
+      </div>
+      <div style={{ marginTop: 12 }}>
+        <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, letterSpacing: 1, marginBottom: 4 }}>SHORT / LONG</div>
+        <DispersionSplitBar left={t.short} mid={t.pinHigh} right={t.long} labels={["SHORT", "PIN HIGH", "LONG"]} colors={[COLORS.flag, COLORS.fairway, COLORS.sand]} />
+      </div>
+      <div style={{ display: "flex", gap: 10, marginTop: 12 }}>
+        <StatBox label="AVG LINE" value={dispDirText(t.meanOff, "left", "right", units)} valueColor={Math.abs(t.meanOff) > 2 ? COLORS.sand : COLORS.cream} />
+        <StatBox label="AVG DEPTH" value={dispDirText(t.meanDepth, "short", "long", units)} valueColor={Math.abs(t.meanDepth) > 2 ? COLORS.sand : COLORS.cream} />
+      </div>
+      <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
+        <StatBox label="AVG FROM PIN" value={fmtPinDist(t.avgProx, units)} />
+        <StatBox label="SG LOST TO LINE" value={`${t.lineCost.toFixed(2)}/shot`} valueColor={lineColor} />
+      </div>
+      <div style={{ marginTop: 12, fontFamily: DISP_FONT, fontSize: 12, color: COLORS.cream, lineHeight: 1.5 }}>
+        ◆ {biggest === "line" ? "Direction is your bigger leak" : "Carry distance is your bigger leak"} — typical miss is{" "}
+        <b>{dispDirText(t.meanOff, "left", "right", units)}</b> and <b>{dispDirText(t.meanDepth, "short", "long", units)}</b>. Carry misses average{" "}
+        {fmt1(ydsToUnit(t.avgCarryErr, units))}{longUnitLabel(units)}; line misses average {fmt1(ydsToUnit(t.avgOffAbs, units))}{longUnitLabel(units)}.
+      </div>
+    </Card>
+  );
+}
+
+// 2-D shot pattern: pin at centre, left/right across, short/long up-down. Rows should already be
+// filtered to the distance range the player cares about.
+function ShotPatternChart({ rows, units }) {
+  const shown = rows.filter((r) => r.off !== undefined);
+  if (!shown.length) {
+    return (
+      <div style={{ fontFamily: DISP_FONT, fontSize: 12, color: COLORS.creamDim }}>
+        No shots with left/right logged in this distance range. Turn on "Track left to right dispersion" when you start a session.
+      </div>
+    );
+  }
+  const size = 300, mid = size / 2, pad = 26;
+  const dataMax = Math.max(0, ...shown.map((r) => Math.max(Math.abs(r.depth), Math.abs(r.off))));
+  // Ring spacing widens for big spreads so labels never pile up (5y rings, then 10 / 20 / 50).
+  const ringStep = dataMax <= 30 ? 5 : dataMax <= 60 ? 10 : dataMax <= 120 ? 20 : 50;
+  const gridMax = Math.max(15, Math.ceil(dataMax / ringStep) * ringStep);
+  const sc = (v) => (v / gridMax) * (mid - pad);
+  const rings = [];
+  for (let g = ringStep; g <= gridMax; g += ringStep) rings.push(g);
+  const mx = avg(shown.map((r) => r.off)), my = avg(shown.map((r) => r.depth));
+  const sdx = Math.sqrt(avg(shown.map((r) => (r.off - mx) ** 2))), sdy = Math.sqrt(avg(shown.map((r) => (r.depth - my) ** 2)));
+  const ul = longUnitLabel(units);
+  return (
+    <div>
+      <svg viewBox={`0 0 ${size} ${size}`} style={{ width: "100%", display: "block" }}>
+        {rings.map((g) => (
+          <g key={g}>
+            <circle cx={mid} cy={mid} r={sc(g)} fill="none" stroke={COLORS.creamDim} strokeOpacity={0.22} strokeDasharray="2 3" />
+            <text x={mid + sc(g) * 0.707 + 2} y={mid - sc(g) * 0.707 - 2} fontSize={8} fill={COLORS.creamDim} fontFamily={DISP_FONT}>
+              {ydsToUnitRound(g, units)}{ul}
+            </text>
+          </g>
+        ))}
+        <line x1={pad - 8} y1={mid} x2={size - pad + 8} y2={mid} stroke={COLORS.creamDim} strokeOpacity={0.3} />
+        <line x1={mid} y1={pad - 8} x2={mid} y2={size - pad + 8} stroke={COLORS.creamDim} strokeOpacity={0.3} />
+        <ellipse cx={mid + sc(mx)} cy={mid - sc(my)} rx={Math.max(2, sc(sdx))} ry={Math.max(2, sc(sdy))} fill={`${COLORS.sand}14`} stroke={COLORS.sand} strokeDasharray="4 3" />
+        {shown.map((r, i) => (
+          <circle key={i} cx={mid + sc(r.off)} cy={mid - sc(r.depth)} r={4.2} fill={sgRagColor(r.sg)} fillOpacity={0.85} />
+        ))}
+        <circle cx={mid} cy={mid} r={5} fill="none" stroke={COLORS.cream} strokeWidth={1.5} />
+        <circle cx={mid} cy={mid} r={1.6} fill={COLORS.cream} />
+        <path d={`M${mid + sc(mx) - 5} ${mid - sc(my) - 5} l10 10 m0 -10 l-10 10`} stroke={COLORS.sand} strokeWidth={2.5} />
+        <text x={mid} y={12} textAnchor="middle" fontSize={9} fill={COLORS.creamDim} fontFamily={DISP_FONT}>LONG ↑</text>
+        <text x={mid} y={size - 4} textAnchor="middle" fontSize={9} fill={COLORS.creamDim} fontFamily={DISP_FONT}>SHORT ↓</text>
+        <text x={4} y={mid - 5} fontSize={9} fill={COLORS.creamDim} fontFamily={DISP_FONT}>← LEFT</text>
+        <text x={size - 4} y={mid - 5} textAnchor="end" fontSize={9} fill={COLORS.creamDim} fontFamily={DISP_FONT}>RIGHT →</text>
+      </svg>
+      <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, marginTop: 6 }}>
+        Pin in the centre · <span style={{ color: COLORS.sand }}>✕ = centre of your pattern</span> · dashed ring = 1 standard deviation · dots coloured by strokes gained
+      </div>
+    </div>
+  );
+}
+
+function DispersionBandTable({ rows, units }) {
+  const by = {};
+  rows.filter((r) => r.off !== undefined).forEach((r) => {
+    if (!by[r.bucket]) by[r.bucket] = [];
+    by[r.bucket].push(r);
+  });
+  const bands = Object.entries(by).sort((a, b) => bucketSortKey(a[0]) - bucketSortKey(b[0]));
+  if (!bands.length) return null;
+  const ul = longUnitLabel(units);
+  const cell = { fontFamily: DISP_FONT, fontSize: 11, padding: "7px 0" };
+  const cols = "1.1fr 0.5fr 1fr 1fr 0.8fr 0.8fr";
+  const worstOff = Math.max(...bands.map(([, b]) => Math.abs(avg(b.map((r) => r.off)))));
+  return (
+    <Card style={{ marginBottom: 14 }}>
+      <SectionLabel>By distance band</SectionLabel>
+      <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, marginTop: 2, marginBottom: 8 }}>Where the pattern changes as the club gets longer</div>
+      <div style={{ display: "grid", gridTemplateColumns: cols, color: COLORS.creamDim, fontFamily: DISP_FONT, fontSize: 9, letterSpacing: 0.5, paddingBottom: 4, borderBottom: `1px solid ${COLORS.creamDim}22` }}>
+        <div>BAND</div><div>N</div><div>LINE</div><div>DEPTH</div><div>PIN {shortUnitLabel(units)}</div><div style={{ textAlign: "right" }}>SG</div>
+      </div>
+      {bands.map(([b, rs]) => {
+        const mo = avg(rs.map((r) => r.off)), md = avg(rs.map((r) => r.depth)), sg = avg(rs.map((r) => r.sg));
+        return (
+          <div key={b} style={{ display: "grid", gridTemplateColumns: cols, borderBottom: `1px solid ${COLORS.creamDim}14`, alignItems: "center" }}>
+            <div style={cell}>{b}y</div>
+            <div style={{ ...cell, color: COLORS.creamDim }}>{rs.length}</div>
+            <div style={{ ...cell, color: Math.abs(mo) === worstOff && worstOff >= 0.5 ? COLORS.flag : COLORS.cream }}>
+              {Math.abs(mo) < 0.5 ? "0" : `${fmt1(ydsToUnit(Math.abs(mo), units))}${mo < 0 ? "L" : "R"}`}
+            </div>
+            <div style={cell}>{Math.abs(md) < 0.5 ? "0" : `${fmt1(ydsToUnit(Math.abs(md), units))}${md < 0 ? "S" : "Lg"}`}</div>
+            <div style={cell}>{ftToUnitRound(avg(rs.map((r) => r.diff)) * 3, units)}</div>
+            <div style={{ ...cell, textAlign: "right", color: sgRagColor(sg) }}>{formatSG(sg)}</div>
+          </div>
+        );
+      })}
+    </Card>
+  );
+}
+
+// ---- Tee Accuracy: left | fairway | right bar ----
+// Shots: {club, hit, miss?: "L"|"R"}. A miss with no `miss` side is an older shot logged before
+// sides existed — shown grey so it isn't silently counted as left or right.
+function teeSplit(shots) {
+  const n = shots.length;
+  if (!n) return { n: 0, hit: 0, left: 0, right: 0, unk: 0 };
+  const c = (f) => (shots.filter(f).length / n) * 100;
+  return { n, hit: c((s) => s.hit), left: c((s) => !s.hit && s.miss === "L"), right: c((s) => !s.hit && s.miss === "R"), unk: c((s) => !s.hit && !s.miss) };
+}
+function TeeFairwayBar({ split, height = 26 }) {
+  const seg = (w, col) => (
+    <div style={{ width: `${w}%`, background: col, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: DISP_FONT, fontSize: 11, color: COLORS.turfDark, fontWeight: 700, minWidth: w > 0 ? 2 : 0, overflow: "hidden" }}>
+      {w >= 9 ? `${Math.round(w)}%` : ""}
+    </div>
+  );
+  return (
+    <div style={{ display: "flex", height, borderRadius: 7, overflow: "hidden", gap: 2 }}>
+      {seg(split.left, COLORS.flag)}
+      {seg(split.unk, `${COLORS.creamDim}88`)}
+      {seg(split.hit, COLORS.fairway)}
+      {seg(split.right, COLORS.sand)}
+    </div>
+  );
+}
+function teeResultLabel(s) {
+  return s.hit ? "HIT" : s.miss === "L" ? "LEFT" : s.miss === "R" ? "RIGHT" : "MISS";
+}
+function teeResultColor(s) {
+  return s.hit ? COLORS.fairwayLight : s.miss === "L" ? COLORS.flag : s.miss === "R" ? COLORS.sand : COLORS.flag;
 }
 
 // One horizontal strip per distance band: every shot in that band plotted as a dot, positioned
@@ -7414,9 +7839,9 @@ function InsightCard({ title, subtitle, items, emptyText }) {
   );
 }
 
-function YardagePicker({ min, max, onMin, onMax, onPreset, activePresetLabel }) {
+function YardagePicker({ min, max, onMin, onMax, onPreset, activePresetLabel, flush }) {
   return (
-    <div style={{ marginBottom: 16 }}>
+    <div style={{ marginBottom: flush ? 0 : 16 }}>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
         {YARDAGE_PRESETS.map((p) => (
           <button
@@ -8699,7 +9124,7 @@ function computeTeeAccuracyAnalysis(sessions) {
     .sort((a, b) => new Date(a.date) - new Date(b.date))
     .forEach((s) => {
       s.shots.forEach((sh) => {
-        rows.push({ date: s.date, club: sh.club, hit: sh.hit });
+        rows.push({ date: s.date, club: sh.club, hit: sh.hit, miss: sh.miss });
       });
     });
   if (rows.length === 0) return null;
@@ -8722,9 +9147,12 @@ function computeTeeAccuracyAnalysis(sessions) {
     club,
     count: clubRows.length,
     hitPct: (clubRows.filter((r) => r.hit).length / clubRows.length) * 100,
+    split: teeSplit(clubRows),
+    leftMisses: clubRows.filter((r) => !r.hit && r.miss === "L").length,
+    rightMisses: clubRows.filter((r) => !r.hit && r.miss === "R").length,
   }));
 
-  return { shotCount: rows.length, overallHitPct, trendDelta, buckets };
+  return { shotCount: rows.length, overallHitPct, trendDelta, buckets, split: teeSplit(rows) };
 }
 
 function teeAccuracySessionTrendData(sessions) {
@@ -8735,6 +9163,9 @@ function teeAccuracySessionTrendData(sessions) {
       dateLabel: new Date(s.date).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
       hitPct: s.hitPct,
       shotCount: s.shotCount,
+      // null when the session has no side data at all (logged before left/right existed)
+      leftPct: s.shots.some((sh) => sh.miss) ? teeSplit(s.shots).left : null,
+      rightPct: s.shots.some((sh) => sh.miss) ? teeSplit(s.shots).right : null,
     }));
 }
 
@@ -8837,9 +9268,54 @@ function TeeAccuracyAnalysisBody({ history, loaded, onDeleteSession, onEditSessi
             </div>
           </Card>
 
+          {(() => {
+            const sp = analysis.split;
+            const leftTot = analysis.buckets.reduce((a, c) => a + c.leftMisses, 0);
+            const rightTot = analysis.buckets.reduce((a, c) => a + c.rightMisses, 0);
+            const known = leftTot + rightTot;
+            const leftShare = known ? (leftTot / known) * 100 : 0;
+            return (
+              <>
+                <Card style={{ marginBottom: 14 }}>
+                  <SectionLabel>Where the ball finishes</SectionLabel>
+                  <div style={{ marginTop: 10 }}>
+                    <TeeFairwayBar split={sp} height={30} />
+                    <div style={{ display: "flex", justifyContent: "space-between", fontFamily: DISP_FONT, fontSize: 9, color: COLORS.creamDim, marginTop: 3 }}>
+                      <span style={{ color: COLORS.flag }}>■ LEFT {sp.left.toFixed(0)}%</span>
+                      {sp.unk > 0 && <span>■ side not logged {sp.unk.toFixed(0)}%</span>}
+                      <span style={{ color: COLORS.fairwayLight }}>■ HIT</span>
+                      <span style={{ color: COLORS.sand }}>RIGHT {sp.right.toFixed(0)}% ■</span>
+                    </div>
+                  </div>
+                </Card>
+                {known > 0 && (
+                  <Card style={{ marginBottom: 14 }}>
+                    <SectionLabel>Miss bias</SectionLabel>
+                    <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, marginTop: 2 }}>
+                      Of the {known} misses with a side logged ({leftTot} left, {rightTot} right)
+                    </div>
+                    <div style={{ position: "relative", height: 34, marginTop: 14 }}>
+                      <div style={{ position: "absolute", left: 0, right: 0, top: 14, height: 6, borderRadius: 3, background: `linear-gradient(90deg, ${COLORS.flag}, ${COLORS.turfDark} 50%, ${COLORS.sand})` }} />
+                      <div style={{ position: "absolute", left: "50%", top: 6, height: 22, width: 2, background: COLORS.creamDim }} />
+                      <div style={{ position: "absolute", left: `${100 - leftShare}%`, top: 8, width: 18, height: 18, borderRadius: 9, background: COLORS.cream, transform: "translateX(-50%)", border: `3px solid ${COLORS.turfDark}` }} />
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim }}>
+                      <span>◄ LEFT {leftShare.toFixed(0)}%</span>
+                      <span>RIGHT {(100 - leftShare).toFixed(0)}% ►</span>
+                    </div>
+                    <div style={{ marginTop: 10, fontFamily: DISP_FONT, fontSize: 12, lineHeight: 1.5 }}>
+                      ◆ You miss <b>{leftShare >= 50 ? "left" : "right"}</b> about {Math.max(leftShare, 100 - leftShare).toFixed(0)}% of the time — the {leftShare >= 50 ? "right" : "left"} side of the fairway is mostly safe.
+                    </div>
+                  </Card>
+                )}
+              </>
+            );
+          })()}
+
           {analysis.buckets.length > 0 && (
             <Card style={{ marginBottom: 14 }}>
               <SectionLabel>By club</SectionLabel>
+              <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, marginTop: 2 }}>Left miss · side not logged · hit · right miss</div>
               {analysis.buckets.map((c, i) => (
                 <div key={c.club} style={{ borderTop: i > 0 ? `1px solid ${COLORS.creamDim}15` : "none" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0" }}>
@@ -8853,6 +9329,12 @@ function TeeAccuracyAnalysisBody({ history, loaded, onDeleteSession, onEditSessi
                     </div>
                     <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 20, color: ratingRagColor(c.hitPct / 20) }}>
                       {c.hitPct.toFixed(0)}%
+                    </div>
+                  </div>
+                  <div style={{ paddingBottom: 8 }}>
+                    <TeeFairwayBar split={c.split} height={20} />
+                    <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, marginTop: 3 }}>
+                      {c.leftMisses + c.rightMisses > 0 ? `${c.leftMisses} left / ${c.rightMisses} right misses` : "no side data yet"}
                     </div>
                   </div>
                 </div>
@@ -8926,6 +9408,33 @@ function TeeAccuracyAnalysisBody({ history, loaded, onDeleteSession, onEditSessi
               </ResponsiveContainer>
             </div>
           </Card>
+
+          {trend.some((t) => t.leftPct !== null) && (
+            <Card style={{ marginBottom: 14 }}>
+              <SectionLabel>Left / hit / right over time</SectionLabel>
+              <div style={{ fontFamily: DISP_FONT, fontSize: 11, color: COLORS.creamDim, marginTop: 2 }}>
+                % of shots per session. Sessions logged before left/right existed are skipped.
+              </div>
+              <div style={{ height: 200, marginTop: 12 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={trend} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+                    <CartesianGrid stroke={`${COLORS.creamDim}22`} vertical={false} />
+                    <XAxis dataKey="dateLabel" tick={{ fill: COLORS.creamDim, fontSize: 10, fontFamily: DISP_FONT }} axisLine={{ stroke: `${COLORS.creamDim}33` }} tickLine={false} />
+                    <YAxis domain={[0, 100]} tick={{ fill: COLORS.creamDim, fontSize: 10, fontFamily: DISP_FONT }} axisLine={{ stroke: `${COLORS.creamDim}33` }} tickLine={false} unit="%" />
+                    <Tooltip content={<ChartTooltip suffix="%" />} />
+                    <Line type="monotone" dataKey="leftPct" connectNulls stroke={COLORS.flag} strokeWidth={2} dot={{ fill: COLORS.flag, r: 3 }} />
+                    <Line type="monotone" dataKey="hitPct" connectNulls stroke={COLORS.fairwayLight} strokeWidth={2} dot={{ fill: COLORS.fairwayLight, r: 3 }} />
+                    <Line type="monotone" dataKey="rightPct" connectNulls stroke={COLORS.sand} strokeWidth={2} dot={{ fill: COLORS.sand, r: 3 }} />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+              <div style={{ display: "flex", gap: 12, justifyContent: "center", marginTop: 6, fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim }}>
+                <span><span style={{ color: COLORS.flag }}>●</span> Left</span>
+                <span><span style={{ color: COLORS.fairwayLight }}>●</span> Hit</span>
+                <span><span style={{ color: COLORS.sand }}>●</span> Right</span>
+              </div>
+            </Card>
+          )}
 
           {analysis.buckets.length > 0 && (
             <Card>
@@ -9532,7 +10041,14 @@ function RangeAnalysisBody({ history, loaded, onDeleteSession, onEditSessionShot
   }
 
   const filtered = filterByTimescale(history, timescale);
-  const analysis = computeAnalysis(filtered);
+  // The distance range (presets or custom yards) now applies to every card on both tabs, not just
+  // the graphs: sessions keep only the shots inside the range, and empty sessions drop out.
+  const rangeFiltered = filtered
+    .map((s) => ({ ...s, shots: s.shots.filter((sh) => sh.target >= minYds && sh.target <= maxYds) }))
+    .filter((s) => s.shots.length > 0);
+  const rangeRows = flattenShots(rangeFiltered);
+  const hasLateralData = flattenShots(filtered).some((r) => r.off !== undefined);
+  const analysis = computeAnalysis(rangeFiltered);
   const trend = sessionTrendData(filtered, minYds, maxYds);
   const graphBuckets = bucketChartData(filtered, minYds, maxYds);
   const hasGraphData = trend.length > 0;
@@ -9592,9 +10108,34 @@ function RangeAnalysisBody({ history, loaded, onDeleteSession, onEditSessionShot
 
       <TimescalePicker value={timescale} onChange={setTimescale} />
 
+      {filtered.length > 0 && (
+        <div className="no-print" style={{ marginTop: 14 }}>
+          <Card style={{ border: `1px solid ${COLORS.sand}55` }}>
+            <SectionLabel>Distance range (yards)</SectionLabel>
+            <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, marginTop: 2, marginBottom: 10 }}>
+              Applies to everything below — pick a preset or type your own
+            </div>
+            <YardagePicker
+              min={minYds}
+              max={maxYds}
+              onMin={handleManualChange(setMinYds)}
+              onMax={handleManualChange(setMaxYds)}
+              onPreset={handlePreset}
+              activePresetLabel={activePreset}
+              flush
+            />
+            <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, marginTop: 8 }}>
+              {rangeRows.length} shot{rangeRows.length === 1 ? "" : "s"} in range
+            </div>
+          </Card>
+        </div>
+      )}
+
       {!analysis && (
         <div style={{ color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 13, marginTop: 10 }}>
-          No sessions in this window yet. Log a session to see your analysis here.
+          {filtered.length > 0
+            ? "No shots in this distance range yet."
+            : "No sessions in this window yet. Log a session to see your analysis here."}
         </div>
       )}
 
@@ -9603,7 +10144,7 @@ function RangeAnalysisBody({ history, loaded, onDeleteSession, onEditSessionShot
           <Card style={{ marginBottom: 14 }}>
             <SectionLabel>Overview</SectionLabel>
             <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 10, color: COLORS.creamDim, marginTop: 2 }}>
-              vs PGA Tour baseline · fairway lie, on-green finish assumed
+              vs PGA Tour baseline · fairway lie, on-green finish assumed · distance from the pin includes left/right when tracked
             </div>
             <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
               <StatBox label="SESSIONS" value={analysis.sessionCount} />
@@ -9611,7 +10152,7 @@ function RangeAnalysisBody({ history, loaded, onDeleteSession, onEditSessionShot
             </div>
             <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
               <StatBox label="AVG SG / SHOT" value={formatSG(analysis.overallAvgSG)} valueColor={sgRagColor(analysis.overallAvgSG)} />
-              <StatBox label="AVG MISS" value={`${analysis.overallAvgMissYds.toFixed(1)}y`} />
+              <StatBox label="AVG FROM PIN" value={fmtPinDist(analysis.overallAvgMissYds, units)} />
             </div>
             <div style={{ marginTop: 12, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 12 }}>
               {Math.abs(analysis.trendDelta) < 0.03 ? (
@@ -9658,13 +10199,29 @@ function RangeAnalysisBody({ history, loaded, onDeleteSession, onEditSessionShot
             />
           )}
 
-          <Card style={{ marginBottom: 14 }}>
-            <SectionLabel>Short vs long of the pin</SectionLabel>
-            <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 10, color: COLORS.creamDim, marginTop: 2, marginBottom: 10 }}>
-              Each dot is one shot, colored by its own strokes gained
-            </div>
-            <ShotDispersionChart rows={flattenShots(filtered)} units={units} />
-          </Card>
+          {hasLateralData ? (
+            <>
+              <DispersionTendencyCard rows={rangeRows} units={units} />
+              <Card style={{ marginBottom: 14 }}>
+                <SectionLabel>Shot pattern</SectionLabel>
+                <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, marginTop: 2, marginBottom: 10 }}>
+                  Short / long and left / right in one picture, for the distance range chosen above
+                </div>
+                <ShotPatternChart rows={rangeRows} units={units} />
+              </Card>
+              <DispersionBandTable rows={rangeRows} units={units} />
+            </>
+          ) : (
+            // Nothing has been logged with left/right yet — keep the original short-vs-long view so
+            // existing history still has a dispersion picture until tracking data exists.
+            <Card style={{ marginBottom: 14 }}>
+              <SectionLabel>Short vs long of the pin</SectionLabel>
+              <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, marginTop: 2, marginBottom: 10 }}>
+                Each dot is one shot, colored by its own strokes gained. Turn on "Track left to right dispersion" in setup to unlock the full shot pattern.
+              </div>
+              <ShotDispersionChart rows={rangeRows} units={units} />
+            </Card>
+          )}
 
           <CollapsibleSection title="All sessions" count={filtered.length}>
             {filtered.length === 0 ? (
@@ -9673,7 +10230,7 @@ function RangeAnalysisBody({ history, loaded, onDeleteSession, onEditSessionShot
               </div>
             ) : (
               filtered.map((s) => {
-                const sessionAvgSG = avg(s.shots.map((sh) => sgForApproachShot(sh.target, sh.actual)));
+                const sessionAvgSG = avg(s.shots.map((sh) => sgForApproachShot(sh.target, sh.actual, sh.offline)));
                 return (
                   <SwipeToDelete key={s.id} onDelete={() => onDeleteSession(s.id)}>
                     <Card style={{ marginBottom: 12, cursor: "pointer" }} onClick={() => setViewingSessionId(s.id)}>
@@ -9684,7 +10241,7 @@ function RangeAnalysisBody({ history, loaded, onDeleteSession, onEditSessionShot
                       </div>
                       <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
                         <StatBox label="AVG SG / SHOT" value={formatSG(sessionAvgSG)} valueColor={sgRagColor(sessionAvgSG)} />
-                        <StatBox label="AVG MISS" value={`${s.avgDiff.toFixed(1)}y`} />
+                        <StatBox label="AVG FROM PIN" value={fmtPinDist(s.avgDiff, units)} />
                       </div>
                     </Card>
                   </SwipeToDelete>
@@ -9705,16 +10262,7 @@ function RangeAnalysisBody({ history, loaded, onDeleteSession, onEditSessionShot
       )}
 
       {analysis && (tab === "graphs" || printMode) && (
-        <div>
-          <YardagePicker
-            min={minYds}
-            max={maxYds}
-            onMin={handleManualChange(setMinYds)}
-            onMax={handleManualChange(setMaxYds)}
-            onPreset={handlePreset}
-            activePresetLabel={activePreset}
-          />
-
+        <div style={{ marginTop: 14 }}>
           {!hasGraphData && (
             <div style={{ color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 13 }}>
               No shots match this timescale + yardage combination yet.
@@ -9807,6 +10355,52 @@ function RangeAnalysisBody({ history, loaded, onDeleteSession, onEditSessionShot
               </Card>
 
               {showScoreInfo && <DistanceScoreInfoModal onClose={() => setShowScoreInfo(false)} />}
+
+              {trend.some((t) => t.avgLine !== null) && (
+                <>
+                  <Card style={{ marginBottom: 14 }}>
+                    <SectionLabel>Average line over time</SectionLabel>
+                    <div style={{ fontFamily: DISP_FONT, fontSize: 11, color: COLORS.creamDim, marginTop: 2 }}>
+                      Below the dashed line = left of target, above = right. Closer to zero is straighter. Sessions without left/right are skipped.
+                    </div>
+                    <div style={{ height: 200, marginTop: 12 }}>
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart data={trend.map((t) => ({ ...t, avgLineU: t.avgLine === null ? null : ydsToUnit(t.avgLine, units) }))} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+                          <CartesianGrid stroke={`${COLORS.creamDim}22`} vertical={false} />
+                          <XAxis dataKey="dateLabel" tick={{ fill: COLORS.creamDim, fontSize: 10, fontFamily: DISP_FONT }} axisLine={{ stroke: `${COLORS.creamDim}33` }} tickLine={false} />
+                          <YAxis
+                            tick={{ fill: COLORS.creamDim, fontSize: 10, fontFamily: DISP_FONT }}
+                            axisLine={{ stroke: `${COLORS.creamDim}33` }}
+                            tickLine={false}
+                            tickFormatter={(v) => (Math.abs(v) < 0.5 ? "0" : `${Math.abs(Math.round(v))}${v < 0 ? "L" : "R"}`)}
+                          />
+                          <ReferenceLine y={0} stroke={COLORS.sand} strokeDasharray="3 3" strokeOpacity={0.7} />
+                          <Tooltip content={<ChartTooltip formatter={(v) => (v === null || v === undefined ? "—" : dispDirText(unitToYds(v, units), "left", "right", units))} />} />
+                          <Line type="monotone" dataKey="avgLineU" connectNulls stroke={COLORS.sand} strokeWidth={2} dot={{ fill: COLORS.sand, r: 3 }} activeDot={{ r: 5 }} />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </Card>
+
+                  <Card style={{ marginBottom: 14 }}>
+                    <SectionLabel>Strokes lost to line, per shot</SectionLabel>
+                    <div style={{ fontFamily: DISP_FONT, fontSize: 11, color: COLORS.creamDim, marginTop: 2 }}>
+                      SG if only carry counted, minus actual SG. Lower is better.
+                    </div>
+                    <div style={{ height: 200, marginTop: 12 }}>
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart data={trend} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+                          <CartesianGrid stroke={`${COLORS.creamDim}22`} vertical={false} />
+                          <XAxis dataKey="dateLabel" tick={{ fill: COLORS.creamDim, fontSize: 10, fontFamily: DISP_FONT }} axisLine={{ stroke: `${COLORS.creamDim}33` }} tickLine={false} />
+                          <YAxis tick={{ fill: COLORS.creamDim, fontSize: 10, fontFamily: DISP_FONT }} axisLine={{ stroke: `${COLORS.creamDim}33` }} tickLine={false} />
+                          <Tooltip content={<ChartTooltip formatter={(v) => (v === null || v === undefined ? "—" : `${v.toFixed(2)} SG`)} />} />
+                          <Line type="monotone" dataKey="lineCost" connectNulls stroke={COLORS.flag} strokeWidth={2} dot={{ fill: COLORS.flag, r: 3 }} activeDot={{ r: 5 }} />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </Card>
+                </>
+              )}
 
               <Card>
                 <SectionLabel>Strokes gained by distance band</SectionLabel>
@@ -11141,14 +11735,25 @@ function ShotEditModal({ shot, mode, units, onSave, onCancel }) {
   const unitLabel = longUnitLabel(units);
   const [actualValue, setActualValue] = useState(() => (shot.actual !== undefined ? fmt1(ydsToUnit(shot.actual, units)) : ""));
   const [ratingValue, setRatingValue] = useState(shot.rating || null);
+  // Only shots that were logged with left/right tracking carry an `offline` value.
+  const hasOffline = !isRating && shot.offline !== undefined;
+  const [offlineValue, setOfflineValue] = useState(() => (hasOffline && shot.offline !== 0 ? fmt1(ydsToUnit(Math.abs(shot.offline), units)) : ""));
+  const [offlineSide, setOfflineSide] = useState(hasOffline && shot.offline !== 0 ? (shot.offline < 0 ? "L" : "R") : null);
+  const offlineNeedsSide = hasOffline && (parseFloat(offlineValue) || 0) > 0 && !offlineSide;
 
   function handleSave() {
     if (isRating) {
       onSave({ ...shot, rating: ratingValue });
     } else {
       const actual = unitToYds(parseFloat(actualValue) || 0, units);
-      const diff = Math.abs(actual - shot.target);
-      onSave({ ...shot, actual, diff });
+      if (hasOffline) {
+        if (offlineNeedsSide) return;
+        const offYds = Math.abs(unitToYds(parseFloat(offlineValue) || 0, units));
+        const offline = offYds === 0 ? 0 : offlineSide === "L" ? -offYds : offYds;
+        onSave({ ...shot, actual, offline, diff: Math.hypot(actual - shot.target, offline) });
+      } else {
+        onSave({ ...shot, actual, diff: Math.abs(actual - shot.target) });
+      }
     }
   }
 
@@ -11229,6 +11834,55 @@ function ShotEditModal({ shot, mode, units, onSave, onCancel }) {
           )}
         </div>
 
+        {hasOffline && (
+          <div style={{ marginTop: 14 }}>
+            <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, marginBottom: 5 }}>
+              DISTANCE OFFLINE ({unitLabel.toUpperCase()}) <span style={{ opacity: 0.7 }}>· blank = on line</span>
+            </div>
+            <input
+              type="number"
+              inputMode="decimal"
+              value={offlineValue}
+              onChange={(e) => setOfflineValue(e.target.value)}
+              placeholder="0"
+              style={{
+                width: "100%",
+                background: COLORS.turfDark,
+                border: `1px solid ${COLORS.creamDim}33`,
+                borderRadius: 8,
+                color: COLORS.cream,
+                fontFamily: DISP_FONT,
+                fontSize: 22,
+                padding: "10px 12px",
+                boxSizing: "border-box",
+              }}
+            />
+            <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+              {[["L", "◄ LEFT"], ["R", "RIGHT ►"]].map(([k, label]) => (
+                <button
+                  key={k}
+                  onClick={() => setOfflineSide(k)}
+                  style={{
+                    flex: 1,
+                    padding: "10px 0",
+                    borderRadius: 10,
+                    border: offlineSide === k ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}44`,
+                    background: offlineSide === k ? COLORS.fairway : "transparent",
+                    color: offlineSide === k ? COLORS.cream : COLORS.creamDim,
+                    fontFamily: DISP_FONT,
+                    fontSize: 14,
+                    letterSpacing: 1,
+                    cursor: "pointer",
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {offlineNeedsSide && <div style={{ color: COLORS.flag, fontSize: 11, marginTop: 6, fontFamily: DISP_FONT }}>Pick Left or Right.</div>}
+          </div>
+        )}
+
         <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
           <button
             onClick={onCancel}
@@ -11276,7 +11930,7 @@ function RangeSessionDetailModal({ session, units, onEditShot, onClose }) {
   const isRating = session.mode === "rating";
   const sessionAvg = isRating
     ? avg(session.shots.map((s) => s.rating))
-    : avg(session.shots.map((s) => sgForApproachShot(s.target, s.actual)));
+    : avg(session.shots.map((s) => sgForApproachShot(s.target, s.actual, s.offline)));
 
   function handleSave(updatedShot) {
     onEditShot(editingShotIndex, updatedShot);
@@ -11325,7 +11979,7 @@ function RangeSessionDetailModal({ session, units, onEditShot, onClose }) {
           ) : (
             <>
               <StatBox label="AVG SG / SHOT" value={formatSG(sessionAvg)} valueColor={sgRagColor(sessionAvg)} />
-              <StatBox label="AVG MISS" value={`${session.avgDiff.toFixed(1)}y`} />
+              <StatBox label="AVG FROM PIN" value={fmtPinDist(avg(session.shots.map((sh) => sh.diff)), units)} />
             </>
           )}
         </div>
@@ -11700,41 +12354,32 @@ function TeeAccuracyPracticeScreen({
           <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", marginBottom: 8, textAlign: "center" }}>
             DID YOU FIND THE FAIRWAY?
           </div>
-          <div style={{ display: "flex", gap: 10 }}>
-            <button
-              onClick={() => onSubmit(true)}
-              style={{
-                flex: 1,
-                padding: "18px 0",
-                borderRadius: 12,
-                border: "none",
-                background: COLORS.fairway,
-                color: COLORS.cream,
-                fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                fontSize: 22,
-                letterSpacing: 1,
-                cursor: "pointer",
-              }}
-            >
-              HIT
-            </button>
-            <button
-              onClick={() => onSubmit(false)}
-              style={{
-                flex: 1,
-                padding: "18px 0",
-                borderRadius: 12,
-                border: `2px solid ${COLORS.flag}`,
-                background: "transparent",
-                color: COLORS.cream,
-                fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                fontSize: 22,
-                letterSpacing: 1,
-                cursor: "pointer",
-              }}
-            >
-              MISS
-            </button>
+          <div style={{ display: "flex", gap: 8 }}>
+            {[
+              { key: "L", label: "◄ LEFT", sub: "MISS", color: COLORS.flag, flex: 1, onClick: () => onSubmit(false, "L") },
+              { key: "H", label: "HIT", sub: "", color: COLORS.fairway, flex: 1.3, filled: true, onClick: () => onSubmit(true) },
+              { key: "R", label: "RIGHT ►", sub: "MISS", color: COLORS.sand, flex: 1, onClick: () => onSubmit(false, "R") },
+            ].map((b) => (
+              <button
+                key={b.key}
+                onClick={b.onClick}
+                style={{
+                  flex: b.flex,
+                  padding: "16px 0",
+                  borderRadius: 12,
+                  border: b.filled ? "none" : `2px solid ${b.color}`,
+                  background: b.filled ? b.color : "transparent",
+                  color: COLORS.cream,
+                  fontFamily: DISP_FONT,
+                  letterSpacing: 1,
+                  cursor: "pointer",
+                  lineHeight: 1.1,
+                }}
+              >
+                <div style={{ fontSize: b.filled ? 22 : 15 }}>{b.label}</div>
+                {b.sub && <div style={{ fontSize: 9, opacity: 0.8, marginTop: 3, letterSpacing: 1.5 }}>{b.sub}</div>}
+              </button>
+            ))}
           </div>
         </div>
       </Card>
@@ -11747,6 +12392,15 @@ function TeeAccuracyPracticeScreen({
         />
         <StatBox label="HIT / SO FAR" value={`${hitSoFar}/${shots.length}`} />
       </div>
+      <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
+        <StatBox label="MISSED LEFT" value={shots.filter((s) => s.miss === "L").length} valueColor={COLORS.flag} />
+        <StatBox label="MISSED RIGHT" value={shots.filter((s) => s.miss === "R").length} valueColor={COLORS.sand} />
+      </div>
+      {shots.length > 0 && (
+        <div style={{ marginTop: 10 }}>
+          <TeeFairwayBar split={teeSplit(shots)} />
+        </div>
+      )}
 
       {shots.length > 0 && (
         <div style={{ marginTop: 10 }}>
@@ -11798,8 +12452,8 @@ function TeeShotLog({ shots, units, onEditShot }) {
             >
               <div style={{ width: 24, color: COLORS.creamDim }}>{i + 1}</div>
               <div style={{ flex: 1 }}>{CLUB_LABELS[s.club]}</div>
-              <div style={{ width: 60, textAlign: "right", color: s.hit ? COLORS.fairwayLight : COLORS.flag }}>
-                {s.hit ? "HIT" : "MISS"}
+              <div style={{ width: 60, textAlign: "right", color: teeResultColor(s) }}>
+                {teeResultLabel(s)}
               </div>
             </div>
           );
@@ -11813,10 +12467,13 @@ function TeeShotLog({ shots, units, onEditShot }) {
 // actually found the fairway.
 function TeeShotEditModal({ shot, onSave, onCancel }) {
   const [club, setClub] = useState(shot.club);
-  const [hit, setHit] = useState(shot.hit);
+  // result: "H" hit | "L" missed left | "R" missed right | "M" older miss with no side recorded
+  const [result, setResult] = useState(shot.hit ? "H" : shot.miss || "M");
 
   function handleSave() {
-    onSave({ club, hit });
+    if (result === "H") onSave({ club, hit: true });
+    else if (result === "M") onSave({ club, hit: false });
+    else onSave({ club, hit: false, miss: result });
   }
 
   return (
@@ -11879,41 +12536,34 @@ function TeeShotEditModal({ shot, onSave, onCancel }) {
             RESULT
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            <button
-              onClick={() => setHit(true)}
-              style={{
-                flex: 1,
-                padding: "12px 0",
-                borderRadius: 10,
-                border: hit ? "none" : `1px solid ${COLORS.creamDim}33`,
-                background: hit ? COLORS.fairway : "transparent",
-                color: COLORS.cream,
-                fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                fontSize: 16,
-                letterSpacing: 1,
-                cursor: "pointer",
-              }}
-            >
-              HIT
-            </button>
-            <button
-              onClick={() => setHit(false)}
-              style={{
-                flex: 1,
-                padding: "12px 0",
-                borderRadius: 10,
-                border: !hit ? `2px solid ${COLORS.flag}` : `1px solid ${COLORS.creamDim}33`,
-                background: "transparent",
-                color: COLORS.cream,
-                fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                fontSize: 16,
-                letterSpacing: 1,
-                cursor: "pointer",
-              }}
-            >
-              MISS
-            </button>
+            {[
+              { k: "L", label: "◄ LEFT", color: COLORS.flag },
+              { k: "H", label: "HIT", color: COLORS.fairway, filled: true },
+              { k: "R", label: "RIGHT ►", color: COLORS.sand },
+            ].map((o) => (
+              <button
+                key={o.k}
+                onClick={() => setResult(o.k)}
+                style={{
+                  flex: 1,
+                  padding: "12px 0",
+                  borderRadius: 10,
+                  border: result === o.k ? (o.filled ? "none" : `2px solid ${o.color}`) : `1px solid ${COLORS.creamDim}33`,
+                  background: result === o.k && o.filled ? o.color : "transparent",
+                  color: COLORS.cream,
+                  letterSpacing: 1,
+                  cursor: "pointer",
+                }}
+              >
+                {o.label}
+              </button>
+            ))}
           </div>
+          {result === "M" && (
+            <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, marginTop: 6 }}>
+              Logged as a miss before left/right existed — pick a side to update it.
+            </div>
+          )}
         </div>
 
         <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
@@ -12073,6 +12723,13 @@ function TeeAccuracySummaryScreen({ shots, fairwayWidth, onNewSession, storageEr
         <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
           <StatBox label="FAIRWAYS HIT" value={`${hitPct.toFixed(0)}%`} valueColor={ratingRagColor(hitPct / 20)} />
           <StatBox label="HIT / TOTAL" value={`${hitCount}/${shots.length}`} />
+        </div>
+        <div style={{ display: "flex", gap: 10, marginTop: 8 }}>
+          <StatBox label="MISSED LEFT" value={shots.filter((s) => s.miss === "L").length} valueColor={COLORS.flag} />
+          <StatBox label="MISSED RIGHT" value={shots.filter((s) => s.miss === "R").length} valueColor={COLORS.sand} />
+        </div>
+        <div style={{ marginTop: 10 }}>
+          <TeeFairwayBar split={teeSplit(shots)} />
         </div>
       </Card>
 
