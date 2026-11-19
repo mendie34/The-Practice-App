@@ -5339,6 +5339,34 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
         : "puttingRandomSetup"
       : BACK_MAP[screen] || "home";
 
+  // Every screen change starts at the top of the page (the previous screen's scroll position
+  // used to carry over, leaving the header off-screen).
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [screen]);
+
+  // On drill/entry screens, closing the keyboard (tick/Done) with nothing else focused snaps back
+  // to the top so the header and the target are in view again. Tapping LOG or another field is
+  // ignored (relatedTarget is set), so entry between shots isn't disturbed.
+  useEffect(() => {
+    if (!/^(practice|.*Practice|.*Play)$/.test(screen)) return undefined;
+    let timer;
+    const onFocusOut = (e) => {
+      if (e.relatedTarget) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const el = document.activeElement;
+        if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }, 120);
+    };
+    document.addEventListener("focusout", onFocusOut);
+    return () => {
+      document.removeEventListener("focusout", onFocusOut);
+      clearTimeout(timer);
+    };
+  }, [screen]);
+
   return (
     <div
       style={{
@@ -6191,7 +6219,23 @@ function Header({ screen, onSettings, onHome, onBack, backDestination }) {
   return (
     <div
       className="no-print"
-      style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14, gap: 8 }}
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        marginBottom: 8,
+        gap: 8,
+        // Pinned to the top so THE PRACTICE APP / BACK / HOME are always visible, however far
+        // the page below has been scrolled. Solid background so content doesn't show through.
+        position: "sticky",
+        top: 0,
+        zIndex: 40,
+        background: COLORS.turfDark,
+        padding: "10px 0 8px",
+        margin: "-16px 0 8px",
+        paddingTop: 16,
+        borderBottom: `1px solid ${COLORS.creamDim}1a`,
+      }}
     >
       <div
         onClick={onHome}
@@ -6796,6 +6840,7 @@ function PracticeScreen({
   const unitLabel = longUnitLabel(units);
   const isRating = mode === "rating";
   const [showScoreInfo, setShowScoreInfo] = useState(false);
+  const [showAllShots, setShowAllShots] = useState(false);
 
   return (
     <div>
@@ -6819,23 +6864,33 @@ function PracticeScreen({
       </div>
 
       <Card>
-        <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: 12, color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", letterSpacing: 2 }}>
-            TARGET
+        {isRating ? (
+          <>
+            <div style={{ textAlign: "center" }}>
+              <div style={{ fontSize: 12, color: COLORS.creamDim, fontFamily: DISP_FONT, letterSpacing: 2 }}>TARGET</div>
+              <div style={{ fontFamily: DISP_FONT, fontSize: 56, lineHeight: 1, color: COLORS.flag }}>
+                {ydsToUnitRound(currentTarget, units)}
+                <span style={{ fontSize: 20, marginLeft: 6, color: COLORS.creamDim }}>{unitLabel}</span>
+              </div>
+            </div>
+            <DistanceGauge
+              min={ydsToUnitRound(minDist, units)}
+              max={ydsToUnitRound(maxDist, units)}
+              target={ydsToUnitRound(currentTarget, units)}
+              actual={null}
+              unit={unitLabel}
+            />
+          </>
+        ) : (
+          // Compact layout: target label left, number right, so the whole entry fits one screen.
+          <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
+            <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: DISP_FONT, letterSpacing: 2 }}>TARGET</div>
+            <div style={{ fontFamily: DISP_FONT, fontSize: 44, lineHeight: 1, color: COLORS.flag }}>
+              {ydsToUnitRound(currentTarget, units)}
+              <span style={{ fontSize: 16, marginLeft: 6, color: COLORS.creamDim }}>{unitLabel}</span>
+            </div>
           </div>
-          <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 56, lineHeight: 1, color: COLORS.flag }}>
-            {ydsToUnitRound(currentTarget, units)}
-            <span style={{ fontSize: 20, marginLeft: 6, color: COLORS.creamDim }}>{unitLabel}</span>
-          </div>
-        </div>
-
-        <DistanceGauge
-          min={ydsToUnitRound(minDist, units)}
-          max={ydsToUnitRound(maxDist, units)}
-          target={ydsToUnitRound(currentTarget, units)}
-          actual={null}
-          unit={unitLabel}
-        />
+        )}
 
         {isRating ? (
           <div style={{ marginTop: 14 }}>
@@ -6865,10 +6920,12 @@ function PracticeScreen({
             </div>
           </div>
         ) : (
-          <div style={{ marginTop: 14 }}>
-            <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: DISP_FONT, marginBottom: 5 }}>
-              YOUR CARRY ({unitLabel.toUpperCase()})
-            </div>
+          <div style={{ marginTop: 10 }}>
+            {!trackLateral && (
+              <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: DISP_FONT, marginBottom: 5 }}>
+                YOUR CARRY ({unitLabel.toUpperCase()})
+              </div>
+            )}
             {(() => {
               const carryInputStyle = {
                 flex: 1,
@@ -6960,35 +7017,37 @@ function PracticeScreen({
               );
               return (
                 <>
-                  <div style={{ display: "flex" }}>{carryInput}</div>
-                  <div style={{ marginTop: 14, paddingTop: 12, borderTop: `1px solid ${COLORS.creamDim}22` }}>
-                    <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: DISP_FONT, marginBottom: 5 }}>
-                      DISTANCE OFFLINE ({unitLabel.toUpperCase()}) <span style={{ opacity: 0.7 }}>· leave blank if on line</span>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: DISP_FONT, marginBottom: 4 }}>CARRY ({unitLabel.toUpperCase()})</div>
+                      {carryInput}
                     </div>
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      value={offlineInput}
-                      onChange={(e) => setOfflineInput(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && canLog && onSubmit()}
-                      placeholder="0"
-                      style={carryInputStyle}
-                    />
-                    <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: DISP_FONT, margin: "10px 0 6px" }}>WHICH SIDE?</div>
-                    <div style={{ display: "flex", gap: 8 }}>
-                      {sideBtn("L", "◄ LEFT")}
-                      {sideBtn("R", "RIGHT ►")}
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: DISP_FONT, marginBottom: 4 }}>OFFLINE ({unitLabel.toUpperCase()})</div>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        value={offlineInput}
+                        onChange={(e) => setOfflineInput(e.target.value)}
+                        onKeyDown={(e) => e.key === "Enter" && canLog && onSubmit()}
+                        placeholder="0"
+                        style={carryInputStyle}
+                      />
                     </div>
-                    {needSide && <div style={{ color: COLORS.flag, fontSize: 11, marginTop: 6, fontFamily: DISP_FONT }}>Pick Left or Right for this miss.</div>}
                   </div>
+                  <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                    {sideBtn("L", "◄ LEFT")}
+                    {sideBtn("R", "RIGHT ►")}
+                  </div>
+                  {needSide && <div style={{ color: COLORS.flag, fontSize: 11, marginTop: 6, fontFamily: DISP_FONT }}>Pick Left or Right for this miss.</div>}
                   {preview && (
-                    <div style={{ marginTop: 10, fontFamily: DISP_FONT, fontSize: 12, color: COLORS.creamDim, background: `${COLORS.turfDark}99`, borderRadius: 8, padding: "7px 10px" }}>
+                    <div style={{ marginTop: 8, fontFamily: DISP_FONT, fontSize: 11, color: COLORS.creamDim, background: `${COLORS.turfDark}99`, borderRadius: 8, padding: "6px 9px" }}>
                       → <b style={{ color: COLORS.cream }}>{fmtPinDist(preview.prox, units)} from the pin</b> ·{" "}
                       <b style={{ color: toParColor(preview.band.score) }}>{preview.band.label}</b> · SG{" "}
                       <b style={{ color: sgRagColor(preview.sg) }}>{formatSG(preview.sg)}</b>
                     </div>
                   )}
-                  {logBtn({ width: "100%", marginTop: 12, padding: "13px 0", fontSize: 18, letterSpacing: 2, borderRadius: 10 })}
+                  {logBtn({ width: "100%", marginTop: 8, padding: "12px 0", fontSize: 18, letterSpacing: 2, borderRadius: 10 })}
                 </>
               );
             })()}
@@ -7006,70 +7065,55 @@ function PracticeScreen({
           <StatBox label="SHOTS LOGGED" value={shots.length} />
         </div>
       ) : (
-        <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
-          <StatBox
-            label="AVG SG / SHOT"
-            value={shots.length ? formatSG(avg(shots.map((s) => sgForApproachShot(s.target, s.actual, s.offline)))) : "—"}
-            valueColor={shots.length ? sgRagColor(avg(shots.map((s) => sgForApproachShot(s.target, s.actual, s.offline)))) : COLORS.cream}
-          />
-          <StatBox label="AVG FROM PIN" value={fmtPinDist(runningAvg, units)} />
-        </div>
-      )}
-
-      {!isRating && trackLateral && shots.length > 0 && (
-        <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
-          <StatBox label="AVG CARRY MISS" value={`${fmt1(ydsToUnit(avg(shots.map((s) => Math.abs(s.actual - s.target))), units))}${unitLabel}`} />
-          <StatBox label="AVG LINE" value={dispDirText(avg(shots.map((s) => s.offline || 0)), "left", "right", units)} />
-        </div>
-      )}
-
-      {!isRating && (
-        <>
-          <div style={{ display: "flex", alignItems: "center", marginTop: 10 }}>
-            <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", letterSpacing: 1 }}>
-              PAR SCORING
+        (() => {
+          // One compact row: avg SG, avg distance from pin, last shot's par result, round to par.
+          const sgAvg = shots.length ? avg(shots.map((s) => sgForApproachShot(s.target, s.actual, s.offline))) : null;
+          const lastShot = shots[shots.length - 1];
+          const rt = shots.reduce((a, s) => a + scoreForDistanceShot(s.target, s.actual, s.offline), 0);
+          const cell = (label, value, color, extra) => (
+            <div style={{ flex: 1, minWidth: 0, textAlign: "center", padding: "7px 2px" }}>
+              <div style={{ fontSize: 8, color: COLORS.creamDim, fontFamily: DISP_FONT, letterSpacing: 0.8 }}>
+                {label}
+                {extra}
+              </div>
+              <div style={{ fontSize: 16, color: color || COLORS.cream, fontFamily: DISP_FONT, marginTop: 2, whiteSpace: "nowrap" }}>{value}</div>
             </div>
-            <InlineInfoButton onClick={() => setShowScoreInfo(true)} />
-          </div>
-          <div style={{ display: "flex", gap: 10, marginTop: 6 }}>
-            <StatBox
-              label="PREVIOUS SHOT"
-              value={
-                shots.length
-                  ? labelForDistanceShot(shots[shots.length - 1].target, shots[shots.length - 1].actual, shots[shots.length - 1].offline)
-                  : "—"
-              }
-              valueColor={
-                shots.length
-                  ? toParColor(scoreForDistanceShot(shots[shots.length - 1].target, shots[shots.length - 1].actual, shots[shots.length - 1].offline))
-                  : COLORS.cream
-              }
-            />
-            <StatBox
-              label="ROUND TO PAR"
-              value={
-                shots.length
-                  ? formatToPar(shots.reduce((a, s) => a + scoreForDistanceShot(s.target, s.actual, s.offline), 0))
-                  : "E"
-              }
-              valueColor={
-                shots.length
-                  ? toParColor(shots.reduce((a, s) => a + scoreForDistanceShot(s.target, s.actual, s.offline), 0))
-                  : COLORS.cream
-              }
-            />
-          </div>
-        </>
+          );
+          return (
+            <div style={{ display: "flex", marginTop: 8, background: `${COLORS.turf}aa`, border: `1px solid ${COLORS.creamDim}22`, borderRadius: 10 }}>
+              {cell("AVG SG", sgAvg === null ? "—" : formatSG(sgAvg), sgAvg === null ? null : sgRagColor(sgAvg))}
+              {cell("FROM PIN", shots.length ? fmtPinDist(runningAvg, units) : "—")}
+              {cell(
+                "LAST",
+                lastShot ? labelForDistanceShot(lastShot.target, lastShot.actual, lastShot.offline) : "—",
+                lastShot ? toParColor(scoreForDistanceShot(lastShot.target, lastShot.actual, lastShot.offline)) : null
+              )}
+              {cell("TO PAR", shots.length ? formatToPar(rt) : "E", shots.length ? toParColor(rt) : null, <InlineInfoButton onClick={() => setShowScoreInfo(true)} />)}
+            </div>
+          );
+        })()
       )}
 
       {shots.length > 0 && (
-        <div style={{ marginTop: 10 }}>
-          <SectionLabel>This session — tap a shot to amend</SectionLabel>
+        <div style={{ marginTop: 8 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <SectionLabel>
+              {isRating || showAllShots || shots.length <= 3 ? "This session — tap a shot to amend" : "Last 3 shots — tap to amend"}
+            </SectionLabel>
+            {!isRating && shots.length > 3 && (
+              <div
+                onClick={() => setShowAllShots(!showAllShots)}
+                style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, textDecoration: "underline", textUnderlineOffset: 3, cursor: "pointer" }}
+              >
+                {showAllShots ? "show less" : `all ${shots.length} ▾`}
+              </div>
+            )}
+          </div>
           <div style={{ marginTop: 4 }}>
             {isRating ? (
               <RatingLog shots={shots} units={units} onEditShot={onStartEditShot} />
             ) : (
-              <ShotLog shots={shots} units={units} onEditShot={onStartEditShot} />
+              <ShotLog shots={shots} units={units} onEditShot={onStartEditShot} limit={showAllShots ? undefined : 3} />
             )}
           </div>
         </div>
@@ -7111,7 +7155,7 @@ function StatBox({ label, value, valueColor }) {
   );
 }
 
-function ShotLog({ shots, units, onEditShot }) {
+function ShotLog({ shots, units, onEditShot, limit }) {
   const unitLabel = longUnitLabel(units);
   const hasLat = shots.some((s) => s.offline !== undefined);
   return (
@@ -7137,7 +7181,7 @@ function ShotLog({ shots, units, onEditShot }) {
         {/* Newest shot first — display order only. Each row keeps its original index (i) for
             onEditShot and its original shot number (i + 1), so amending still targets the right
             shot and numbering doesn't shift around as you keep hitting. */}
-        {shots.map((s, i) => i).reverse().map((i) => {
+        {shots.map((s, i) => i).reverse().slice(0, limit || shots.length).map((i) => {
           const s = shots[i];
           const sg = sgForApproachShot(s.target, s.actual, s.offline);
           // Par/Birdie/Eagle score, computed live from the currently active baseline's bands —
