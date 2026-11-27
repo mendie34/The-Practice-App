@@ -141,8 +141,257 @@ function shareWrapCenteredText(ctx, text, cx, y, maxWidth, lineHeight) {
   lines.forEach((l, i) => ctx.fillText(l, cx, y + i * lineHeight));
 }
 
+// ---- Share-card "visual" layouts (Tee Accuracy bar, Distance shot pattern, 9-ball grid). A card
+// whose cardData carries `visual` is drawn by drawShareVisual instead of the big-number layout.
+const SHARE_FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+
+function shareFrame(ctx, W, H, badge) {
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, COLORS.turfDark);
+  grad.addColorStop(1, "#0e1d16");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+  ctx.save();
+  ctx.globalAlpha = 0.05;
+  ctx.fillStyle = COLORS.cream;
+  for (let i = -H; i < W; i += 90) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i + 45, 0);
+    ctx.lineTo(i + 45 + H, H);
+    ctx.lineTo(i + H, H);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+  ctx.textAlign = "center";
+  ctx.fillStyle = COLORS.cream;
+  ctx.font = `600 30px ${SHARE_FONT}`;
+  ctx.fillText("THE PRACTICE APP", W / 2, 70);
+  ctx.font = `700 28px ${SHARE_FONT}`;
+  const bw = ctx.measureText(badge).width + 60;
+  ctx.fillStyle = COLORS.turf;
+  shareRoundRectPath(ctx, W / 2 - bw / 2, 100, bw, 60, 30);
+  ctx.fill();
+  ctx.fillStyle = COLORS.sand;
+  ctx.fillText(badge, W / 2, 140);
+}
+
+function shareFooter(ctx, W, H) {
+  const dateStr = new Date().toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
+  ctx.fillStyle = COLORS.creamDim;
+  ctx.font = `500 26px ${SHARE_FONT}`;
+  ctx.fillText(dateStr, W / 2, H - 110);
+  ctx.fillStyle = COLORS.sand;
+  ctx.font = `600 24px ${SHARE_FONT}`;
+  ctx.fillText("TRACK YOUR GAME → THEPRACTICEAPP.CO.UK", W / 2, H - 60);
+}
+
+// stats: [label, value, color?]
+function shareStats3(ctx, W, y, stats) {
+  const colW = (W - 160) / 3;
+  stats.slice(0, 3).forEach((st, i) => {
+    const cx = 80 + colW * i + colW / 2;
+    ctx.fillStyle = st[2] || COLORS.cream;
+    ctx.font = `700 58px ${SHARE_FONT}`;
+    ctx.fillText(st[1], cx, y);
+    ctx.fillStyle = COLORS.creamDim;
+    ctx.font = `500 20px ${SHARE_FONT}`;
+    ctx.fillText(st[0], cx, y + 40);
+  });
+}
+
+function drawShareTee(ctx, W, H, v) {
+  shareFrame(ctx, W, H, v.badge || "TEE ACCURACY");
+  ctx.fillStyle = v.heroGood ? COLORS.fairwayLight : COLORS.flag;
+  ctx.font = `700 240px ${SHARE_FONT}`;
+  ctx.fillText(v.hero, W / 2, 440);
+  ctx.fillStyle = COLORS.creamDim;
+  ctx.font = `600 30px ${SHARE_FONT}`;
+  ctx.fillText(`FAIRWAYS HIT · ${v.n} SHOTS`, W / 2, 495);
+
+  // left | (unknown) | hit | right bar
+  const x = 110, w = 860, y = 560, h = 64;
+  const sp = v.split;
+  const segs = [
+    { pct: sp.left, col: COLORS.flag, lbl: "L" },
+    { pct: sp.unk, col: `${COLORS.creamDim}88`, lbl: "" },
+    { pct: sp.hit, col: COLORS.fairwayLight, lbl: "HIT" },
+    { pct: sp.right, col: COLORS.sand, lbl: "R" },
+  ];
+  let cx = x;
+  segs.forEach((sg) => {
+    const sw = (w * sg.pct) / 100;
+    if (sw <= 0) return;
+    ctx.fillStyle = sg.col;
+    ctx.fillRect(cx, y, Math.max(sw - 3, 2), h);
+    if (sg.lbl && sw >= 110) {
+      ctx.fillStyle = "#1C1C1A";
+      ctx.font = `700 34px ${SHARE_FONT}`;
+      ctx.fillText(`${sg.lbl} ${Math.round(sg.pct)}%`, cx + sw / 2, y + 44);
+    }
+    cx += sw;
+  });
+  ctx.fillStyle = COLORS.creamDim;
+  ctx.font = `500 26px ${SHARE_FONT}`;
+  ctx.textAlign = "left";
+  ctx.fillText("◄ MISSED LEFT", x, 665);
+  ctx.textAlign = "right";
+  ctx.fillText("MISSED RIGHT ►", x + w, 665);
+  ctx.textAlign = "center";
+
+  if (v.bias) {
+    ctx.fillStyle = COLORS.cream;
+    ctx.font = `600 38px ${SHARE_FONT}`;
+    ctx.fillText(v.bias, W / 2, 760);
+  }
+  ctx.strokeStyle = `${COLORS.creamDim}33`;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(140, 820);
+  ctx.lineTo(W - 140, 820);
+  ctx.stroke();
+  shareStats3(ctx, W, 930, [
+    ["MISSED LEFT", String(v.counts.left), COLORS.flag],
+    ["HIT", String(v.counts.hit), COLORS.fairwayLight],
+    ["MISSED RIGHT", String(v.counts.right), COLORS.sand],
+  ]);
+  if (v.bestClub) {
+    ctx.fillStyle = COLORS.creamDim;
+    ctx.font = `500 26px ${SHARE_FONT}`;
+    ctx.fillText("BEST CLUB", W / 2, 1090);
+    ctx.fillStyle = COLORS.cream;
+    ctx.font = `700 52px ${SHARE_FONT}`;
+    ctx.fillText(v.bestClub, W / 2, 1150);
+  }
+  shareFooter(ctx, W, H);
+}
+
+function drawShareDist(ctx, W, H, v) {
+  shareFrame(ctx, W, H, v.badge || "DISTANCE CONTROL");
+  const cx = 540, cy = 610, R = 265;
+  const sc = (val) => (val / v.gridMax) * R;
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = `${COLORS.creamDim}40`;
+  v.rings.forEach((g) => {
+    ctx.beginPath();
+    ctx.arc(cx, cy, sc(g.yds), 0, Math.PI * 2);
+    ctx.stroke();
+  });
+  ctx.beginPath();
+  ctx.moveTo(cx - R - 20, cy);
+  ctx.lineTo(cx + R + 20, cy);
+  ctx.moveTo(cx, cy - R - 20);
+  ctx.lineTo(cx, cy + R + 20);
+  ctx.stroke();
+  ctx.fillStyle = COLORS.creamDim;
+  ctx.font = `500 22px ${SHARE_FONT}`;
+  v.rings.forEach((g) => ctx.fillText(g.label, cx + sc(g.yds) * 0.707 + 22, cy - sc(g.yds) * 0.707 - 6));
+  ctx.fillText("LEFT", cx - R - 20, cy + 36);
+  ctx.fillText("RIGHT", cx + R + 20, cy + 36);
+  ctx.fillText("LONG", cx, cy - R - 34);
+  ctx.fillText("SHORT", cx, cy + R + 50);
+  v.pts.forEach((p) => {
+    ctx.fillStyle = p.color;
+    ctx.globalAlpha = 0.9;
+    ctx.beginPath();
+    ctx.arc(cx + sc(p.off), cy - sc(p.depth), 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  });
+  ctx.fillStyle = COLORS.cream;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 9, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (v.rangeLabel) {
+    ctx.font = `700 40px ${SHARE_FONT}`;
+    const rw = ctx.measureText(v.rangeLabel).width + 56;
+    ctx.fillStyle = COLORS.turf;
+    shareRoundRectPath(ctx, W / 2 - rw / 2, 172, rw, 62, 31);
+    ctx.fill();
+    ctx.strokeStyle = `${COLORS.sand}66`;
+    ctx.lineWidth = 2;
+    shareRoundRectPath(ctx, W / 2 - rw / 2, 172, rw, 62, 31);
+    ctx.stroke();
+    ctx.fillStyle = COLORS.cream;
+    ctx.fillText(v.rangeLabel, W / 2, 216);
+  }
+  ctx.fillStyle = COLORS.cream;
+  ctx.font = `700 120px ${SHARE_FONT}`;
+  ctx.fillText(v.avgProx, cx, 1020);
+  ctx.fillStyle = COLORS.creamDim;
+  ctx.font = `600 28px ${SHARE_FONT}`;
+  ctx.fillText(`AVG FROM PIN  ·  TENDENCY: ${v.tendency}`, cx, 1065);
+  shareStats3(ctx, W, 1150, v.stats);
+  shareFooter(ctx, W, H);
+}
+
+function drawShareNine(ctx, W, H, v) {
+  shareFrame(ctx, W, H, "9-BALL GAME");
+  const colr = { 2: COLORS.fairwayLight, 1: COLORS.sand, 0: COLORS.flag };
+  const cw = 290, ch = 215, gx = 105, gy = 190, gap = 18;
+  v.tiles.forEach((t, i) => {
+    const x = gx + (i % 3) * (cw + gap);
+    const y = gy + Math.floor(i / 3) * (ch + gap);
+    const c = t.score == null ? COLORS.creamDim : colr[t.score];
+    ctx.fillStyle = `${c}22`;
+    shareRoundRectPath(ctx, x, y, cw, ch, 22);
+    ctx.fill();
+    ctx.strokeStyle = c;
+    ctx.lineWidth = 3;
+    shareRoundRectPath(ctx, x, y, cw, ch, 22);
+    ctx.stroke();
+    ctx.fillStyle = "#F2E9B8";
+    ctx.beginPath();
+    ctx.arc(x + 34, y + 34, 20, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#5a4a10";
+    ctx.font = `600 22px ${SHARE_FONT}`;
+    ctx.fillText(String(i + 1), x + 34, y + 42);
+    ctx.textAlign = "left";
+    ctx.fillStyle = COLORS.cream;
+    ctx.font = `700 28px ${SHARE_FONT}`;
+    ctx.fillText(t.club, x + 64, y + 30);
+    ctx.fillStyle = t.wedge ? COLORS.sand : COLORS.creamDim;
+    ctx.font = `500 24px ${SHARE_FONT}`;
+    ctx.fillText(t.goal, x + 64, y + 60);
+    ctx.textAlign = "center";
+    ctx.fillStyle = c;
+    ctx.font = `800 92px ${SHARE_FONT}`;
+    ctx.fillText(t.score == null ? "–" : String(t.score), x + cw / 2, y + 150);
+    ctx.font = `600 17px ${SHARE_FONT}`;
+    ctx.fillText(t.label, x + cw / 2, y + 195);
+  });
+  ctx.fillStyle = COLORS.fairwayLight;
+  ctx.font = `700 140px ${SHARE_FONT}`;
+  ctx.fillText(`${v.total} / 18`, 540, 1010);
+  ctx.fillStyle = COLORS.creamDim;
+  ctx.font = `600 30px ${SHARE_FONT}`;
+  ctx.fillText("THE 9-BALL GAME", 540, 1060);
+  shareStats3(ctx, W, 1150, [
+    ["ON TARGET", String(v.counts[0]), COLORS.fairwayLight],
+    ["PLAYABLE", String(v.counts[1]), COLORS.sand],
+    ["TROUBLE", String(v.counts[2]), COLORS.flag],
+  ]);
+  shareFooter(ctx, W, H);
+}
+
+function drawShareVisual(canvas, v) {
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width, H = canvas.height;
+  if (v.kind === "tee") drawShareTee(ctx, W, H, v);
+  else if (v.kind === "dist") drawShareDist(ctx, W, H, v);
+  else if (v.kind === "nine") drawShareNine(ctx, W, H, v);
+}
+
 // stats: up to 3 [label, value] pairs shown in the row below the hero number.
-function drawShareCard(canvas, { badge, hero, heroLabel, heroGood, stats }) {
+// `visual` (optional) swaps in one of the picture layouts above.
+function drawShareCard(canvas, { badge, hero, heroLabel, heroGood, stats, visual }) {
+  if (visual) {
+    drawShareVisual(canvas, visual);
+    return;
+  }
   const ctx = canvas.getContext("2d");
   const W = canvas.width;
   const H = canvas.height;
@@ -246,7 +495,7 @@ function generateShareCardBlob(cardData) {
 // ShareResultButton — the caller (each Summary screen) computes its own hero stat, mood, caption
 // and hashtags from its own local session data, same as it already computes its own StatBoxes.
 // This component only knows how to render the card and run the share/fallback flow.
-function ShareResultButton({ badge, hero, heroLabel, heroGood, stats, caption, hashtags }) {
+function ShareResultButton({ badge, hero, heroLabel, heroGood, stats, caption, hashtags, visual }) {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -254,7 +503,7 @@ function ShareResultButton({ badge, hero, heroLabel, heroGood, stats, caption, h
     setBusy(true);
     setStatus("");
     try {
-      const blob = await generateShareCardBlob({ badge, hero, heroLabel, heroGood, stats });
+      const blob = await generateShareCardBlob({ badge, hero, heroLabel, heroGood, stats, visual });
       const file = new File([blob], "practice-app-result.png", { type: "image/png" });
       const fullCaption = `${caption}\n\n${hashtags.join(" ")}`;
 
@@ -444,6 +693,7 @@ const BACK_MAP = {
   practice: "setup",
   summary: "setup",
   teeaccuracy: "rangeChoose",
+  nineBall: "rangeChoose",
   teeAccuracyPractice: "teeaccuracy",
   teeAccuracySummary: "teeaccuracy",
   yardagesChoose: "home",
@@ -570,6 +820,8 @@ function generateFakeSessions(count = 18) {
     const shotCount = shotCountOptions[Math.floor(Math.random() * shotCountOptions.length)];
     const [minDist, maxDist] = rangeOptions[Math.floor(Math.random() * rangeOptions.length)];
 
+    // Older sessions pre-date the left/right option (untracked), newer ones have it on.
+    const trackedLateral = progress >= 0.4;
     const shots = [];
     for (let s = 0; s < shotCount; s++) {
       const target = randomTarget(minDist, maxDist);
@@ -588,8 +840,16 @@ function generateFakeSessions(count = 18) {
       const magnitude = (missPct / 100) * target;
       const sign = Math.random() < 0.5 ? -1 : 1;
       const actual = Math.max(0, Math.round(target + sign * magnitude));
-      const diff = Math.abs(actual - target);
-      shots.push({ target, actual, diff });
+      if (!trackedLateral) {
+        shots.push({ target, actual, diff: Math.abs(actual - target) });
+        continue;
+      }
+      // Left/right: a gentle miss-to-the-right tendency (a slice) that tightens over time.
+      // Negative = left, positive = right — same convention the live entry screen saves.
+      const lateralSpread = (target * (0.07 - progress * 0.025)) * (0.4 + Math.random());
+      const lateralBias = target * 0.012;
+      const offline = Math.round((Math.random() < 0.5 ? -1 : 1) * lateralSpread + lateralBias);
+      shots.push({ target, actual, offline, diff: Math.hypot(actual - target, offline) });
     }
 
     const totalDiff = shots.reduce((a, sh) => a + sh.diff, 0);
@@ -604,6 +864,7 @@ function generateFakeSessions(count = 18) {
       shots,
       totalDiff,
       avgDiff,
+      trackedLateral,
     });
   }
 
@@ -832,7 +1093,12 @@ function generateFakeTeeSessions(count = 12) {
       // Amateur-level accuracy, gradually improving over time, worse with driver than irons.
       const clubMissFactor = club === "driver" ? 1.3 : club === "fairway" ? 1.1 : club === "hybrid" ? 0.95 : 0.8;
       const baseHitChance = (0.45 + progress * 0.25) / clubMissFactor;
-      shots.push({ club, hit: Math.random() < Math.min(0.9, baseHitChance) });
+      const hit = Math.random() < Math.min(0.9, baseHitChance);
+      // Misses get a side ~85% of the time (some from older sessions / the plain MISS path have none).
+      // Driver and woods lean right (slice), irons are more balanced, so the split charts show a pattern.
+      const rightBias = club === "driver" ? 0.65 : club === "fairway" ? 0.58 : 0.5;
+      const miss = hit ? undefined : Math.random() < 0.15 ? undefined : Math.random() < rightBias ? "R" : "L";
+      shots.push(miss ? { club, hit, miss } : { club, hit });
     }
 
     const hitCount = shots.filter((s) => s.hit).length;
@@ -2710,6 +2976,7 @@ function computePuttCompeteTallies(players, holeResults) {
 
 export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, profileName, profileId, profileHandicap }) {
   const [screen, setScreen] = useState("home"); // home | setup | practice | summary | analysis | shortgame | putting | puttingPractice | puttingSummary
+  const [welcomeDismissed, setWelcomeDismissed] = useState(false); // welcome screen shows once per app open
   const [shotCount, setShotCount] = useState(9);
   const [minDist, setMinDist] = useState(50);
   const [maxDist, setMaxDist] = useState(150);
@@ -3323,6 +3590,16 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
 
   function goHome() {
     setScreen("home");
+  }
+
+  function applyWelcomeAction(a) {
+    setWelcomeDismissed(true);
+    if (a.minDist !== undefined) {
+      setMinDist(a.minDist);
+      setMaxDist(a.maxDist);
+    }
+    if (a.teeClubs) setTeeClubs(a.teeClubs);
+    setScreen(a.screen);
   }
 
   async function deleteRangeSession(id) {
@@ -5339,6 +5616,18 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
         : "puttingRandomSetup"
       : BACK_MAP[screen] || "home";
 
+  // The welcome screen is a once-per-open greeting: leaving Home by any route (Settings pill,
+  // a drill card, etc.) counts as seeing it, and if data is slow to load we fall through to Home
+  // rather than leave the player waiting.
+  useEffect(() => {
+    if (screen !== "home") setWelcomeDismissed(true);
+  }, [screen]);
+  useEffect(() => {
+    if (welcomeDismissed) return undefined;
+    const t = setTimeout(() => setWelcomeDismissed(true), 4000);
+    return () => clearTimeout(t);
+  }, [welcomeDismissed]);
+
   // Every screen change starts at the top of the page (the previous screen's scroll position
   // used to carry over, leaving the header off-screen).
   useEffect(() => {
@@ -5399,6 +5688,8 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
         />
 
         {screen === "rangeChoose" && <RangeChooseScreen onNavigate={(s) => setScreen(s)} />}
+
+        {screen === "nineBall" && <NineBallScreen units={units} />}
 
         {screen === "yardagesChoose" && <YardagesChooseScreen onNavigate={(s) => setScreen(s)} />}
 
@@ -5471,7 +5762,18 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
           />
         )}
 
-        {screen === "home" && <HomeScreen onNavigate={(s) => setScreen(s)} />}
+        {screen === "home" && !welcomeDismissed && !(loaded && teeLoaded && shortLoaded && puttLoaded) && (
+          <div style={{ color: COLORS.creamDim, fontFamily: SYS_FONT, fontSize: 13, padding: "40px 0", textAlign: "center" }}>Loading…</div>
+        )}
+        {screen === "home" && !welcomeDismissed && loaded && teeLoaded && shortLoaded && puttLoaded && (
+          <WelcomeScreen
+            profileName={profileName}
+            data={buildWelcomeSuggestions({ history, teeHistory, shortHistory, puttHistory, units })}
+            onPick={applyWelcomeAction}
+            onSkip={() => setWelcomeDismissed(true)}
+          />
+        )}
+        {screen === "home" && welcomeDismissed && <HomeScreen onNavigate={(s) => setScreen(s)} />}
 
         {screen === "analysis" && (
           <AnalysisScreen
@@ -7246,7 +7548,7 @@ function RatingLog({ shots, units, onEditShot }) {
       </div>
       <div style={{ maxHeight: 150, overflowY: "auto" }}>
         {/* Newest shot first — display order only; original index/number preserved (see ShotLog). */}
-        {shots.map((s, i) => i).reverse().map((i) => {
+        {shots.map((s, i) => i).reverse().slice(0, limit || shots.length).map((i) => {
           const s = shots[i];
           return (
             <div
@@ -7461,6 +7763,11 @@ function SummaryScreen({ shots, minDist, maxDist, onNewSession, storageError, un
             : `Grinding through a tricky range session today. Numbers weren't pretty, but the reps count. @The_golfpracticeapp`
         }
         hashtags={["#golf", "#golfpractice", "#strokesgained", "#golfswing", "#golftraining", "#ThePracticeApp"]}
+        visual={buildDistShareVisual(shots, minDist, maxDist, units, [
+          ["SHOTS", String(shots.length)],
+          ["TOTAL SG", formatSG(totalSG), sgRagColor(avgSG)],
+          ["ROUND TO PAR", formatToPar(roundToPar), toParColor(roundToPar)],
+        ])}
       />
 
       <button
@@ -7745,6 +8052,56 @@ function teeSplit(shots) {
   const c = (f) => (shots.filter(f).length / n) * 100;
   return { n, hit: c((s) => s.hit), left: c((s) => !s.hit && s.miss === "L"), right: c((s) => !s.hit && s.miss === "R"), unk: c((s) => !s.hit && !s.miss) };
 }
+// Builds the picture-card data for the Tee Accuracy share card; null when no miss sides were
+// logged (older sessions), which falls back to the plain big-number card.
+function buildTeeShareVisual(shots, clubStats, hitPct) {
+  const sp = teeSplit(shots);
+  const nL = shots.filter((s) => !s.hit && s.miss === "L").length;
+  const nR = shots.filter((s) => !s.hit && s.miss === "R").length;
+  if (nL + nR === 0) return null;
+  const best = clubStats.length ? clubStats.reduce((b, c) => (c.hitPct > b.hitPct ? c : b), clubStats[0]) : null;
+  let bias = "Misses split evenly left and right";
+  if (nL > nR) bias = nR === 0 ? "All misses LEFT" : `Miss bias: ${(nL / nR).toFixed(1).replace(".0", "")}× more misses LEFT`;
+  else if (nR > nL) bias = nL === 0 ? "All misses RIGHT" : `Miss bias: ${(nR / nL).toFixed(1).replace(".0", "")}× more misses RIGHT`;
+  return {
+    kind: "tee",
+    badge: "TEE ACCURACY",
+    hero: `${hitPct.toFixed(0)}%`,
+    heroGood: hitPct >= 50,
+    n: shots.length,
+    split: sp,
+    counts: { left: nL, hit: shots.filter((s) => s.hit).length, right: nR },
+    bias,
+    bestClub: best && clubStats.length > 1 ? `${CLUB_LABELS[best.club]} · ${best.hitPct.toFixed(0)}%` : null,
+  };
+}
+
+// Builds the picture-card data for the Distance Control share card (shot-pattern bullseye);
+// null when left/right wasn't tracked.
+function buildDistShareVisual(shots, minDist, maxDist, units, stats) {
+  const rows = flattenShots([{ date: new Date().toISOString(), shots }]).filter((r) => r.off !== undefined);
+  if (!rows.length) return null;
+  const t = dispersionTendency(rows);
+  const dataMax = Math.max(0, ...rows.map((r) => Math.max(Math.abs(r.depth), Math.abs(r.off))));
+  const ringStep = dataMax <= 30 ? 5 : dataMax <= 60 ? 10 : dataMax <= 120 ? 20 : 50;
+  const gridMax = Math.max(15, Math.ceil(dataMax / ringStep) * ringStep);
+  const rings = [];
+  for (let g = ringStep; g <= gridMax; g += ringStep) rings.push({ yds: g, label: `${ydsToUnitRound(g, units)}${longUnitLabel(units)}` });
+  const mo = t.meanOff;
+  const tendency = Math.abs(mo) < 0.5 ? "CENTRED" : `${ydsToUnitRound(Math.abs(mo), units)}${longUnitLabel(units)} ${mo < 0 ? "LEFT" : "RIGHT"}`;
+  return {
+    kind: "dist",
+    badge: "DISTANCE CONTROL",
+    gridMax,
+    rings,
+    pts: rows.map((r) => ({ off: r.off, depth: r.depth, color: sgRagColor(r.sg) })),
+    rangeLabel: `TARGETS ${ydsToUnitRound(minDist, units)}–${ydsToUnitRound(maxDist, units)} ${units === "metric" ? "M" : "YDS"}`,
+    avgProx: fmtPinDist(t.avgProx, units),
+    tendency,
+    stats,
+  };
+}
+
 function TeeFairwayBar({ split, height = 26 }) {
   const seg = (w, col) => (
     <div style={{ width: `${w}%`, background: col, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: DISP_FONT, fontSize: 11, color: COLORS.turfDark, fontWeight: 700, minWidth: w > 0 ? 2 : 0, overflow: "hidden" }}>
@@ -7955,6 +8312,158 @@ const ANALYSIS_SECTIONS = [
   { key: "putting", label: "PUTTING" },
 ];
 
+// Short explanations for the Settings screen — hidden behind small "i" buttons so the screen
+// itself stays clean. Each opens a small bottom sheet (SettingsInfoSheet).
+const SETTINGS_INFO = {
+  baseline: {
+    title: "Baseline",
+    body: [
+      "Strokes gained everywhere in the app is measured against this level.",
+      "Distance Control and Short Game's Par / Birdie / Eagle scoring follow it too — every tier from PGA Tour down to 30 HCP has its own bands.",
+      "Handicap tiers are a useful approximation (a flat per-shot offset), not a precise distance-calibrated model like the PGA Tour numbers.",
+    ],
+  },
+  units: {
+    title: "Units",
+    body: [
+      "Distances are stored in yards and feet, then converted for display.",
+      "Switching units never changes past sessions.",
+    ],
+  },
+  range: {
+    title: "Range tracking",
+    body: [
+      "Distance: enter carry distances (best with a launch monitor or rangefinder). Gives strokes gained and miss-distance stats.",
+      "Rate /5: no measuring device? Score each shot out of 5 instead. You still get trends, but strokes gained and miss-distance won't apply to those sessions.",
+    ],
+  },
+  coach: {
+    title: "Coach",
+    body: [
+      "Search for your coach and send a request. Once they approve it they can see your stats and help you focus your practice.",
+    ],
+  },
+  backup: {
+    title: "Backup",
+    body: [
+      "Your data is synced to your account, so signing in with the same email on another phone or browser brings it all back.",
+      "Export saves a local copy any time; Import restores one.",
+    ],
+  },
+  contact: {
+    title: "Contact us",
+    body: [
+      "Questions, feedback or something not working? Email us at info@thepracticeapp.co.uk and tap the address to open your mail app.",
+    ],
+  },
+  sample: {
+    title: "Sample data",
+    body: [
+      "Adds 10 generated sessions to every section so you can try out Analysis. Clear all removes them. Applies only to this profile.",
+    ],
+  },
+};
+
+function SettingsInfoSheet({ infoKey, onClose }) {
+  const info = SETTINGS_INFO[infoKey];
+  if (!info) return null;
+  return (
+    <div
+      onClick={onClose}
+      style={{
+        position: "fixed",
+        inset: 0,
+        background: "rgba(20,20,18,0.7)",
+        display: "flex",
+        alignItems: "flex-end",
+        justifyContent: "center",
+        zIndex: 1000,
+      }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width: "100%",
+          maxWidth: 480,
+          background: "#262624",
+          borderRadius: "18px 18px 0 0",
+          padding: "18px 18px 28px",
+          borderTop: `1px solid ${COLORS.creamDim}33`,
+        }}
+      >
+        <div style={{ fontFamily: SYS_FONT, fontSize: 18, color: COLORS.cream, marginBottom: 8 }}>{info.title}</div>
+        {info.body.map((p, i) => (
+          <div key={i} style={{ fontFamily: SYS_FONT, fontSize: 13, color: COLORS.cream, opacity: 0.85, lineHeight: 1.55, marginBottom: 10 }}>
+            {p}
+          </div>
+        ))}
+        <button
+          onClick={onClose}
+          style={{
+            width: "100%",
+            marginTop: 6,
+            padding: 12,
+            borderRadius: 10,
+            border: "none",
+            background: COLORS.fairway,
+            color: COLORS.cream,
+            fontFamily: SYS_FONT,
+            fontSize: 14,
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+        >
+          GOT IT
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const SYS_FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+
+function SettingsSegmented({ options, value, onChange }) {
+  return (
+    <div style={{ display: "flex", border: `1px solid ${COLORS.creamDim}33`, borderRadius: 8, overflow: "hidden", flexShrink: 0 }}>
+      {options.map((o) => (
+        <button
+          key={o.key}
+          onClick={() => onChange(o.key)}
+          style={{
+            padding: "7px 12px",
+            border: "none",
+            background: value === o.key ? COLORS.fairway : "transparent",
+            color: value === o.key ? COLORS.cream : COLORS.creamDim,
+            fontFamily: SYS_FONT,
+            fontSize: 12,
+            cursor: "pointer",
+          }}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function SettingsRow({ first, children }) {
+  return (
+    <div style={{ padding: "13px 16px", borderTop: first ? "none" : `1px solid ${COLORS.creamDim}1f` }}>{children}</div>
+  );
+}
+
+function SettingsLine({ left, right, onClick }) {
+  return (
+    <div
+      onClick={onClick}
+      style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, cursor: onClick ? "pointer" : "default" }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 8, fontFamily: SYS_FONT, fontSize: 15, color: COLORS.cream, minWidth: 0 }}>{left}</div>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, fontFamily: SYS_FONT, fontSize: 13, color: COLORS.creamDim }}>{right}</div>
+    </div>
+  );
+}
+
 function SettingsScreen({
   baselineHandicap,
   onSetBaseline,
@@ -7975,7 +8484,7 @@ function SettingsScreen({
   onOpenAddCoach,
   onDisconnectCoach,
 }) {
-  // Most recent link (by requestedAt) determines what the Coach card shows — a player can have
+  // Most recent link (by requestedAt) determines what the Coach row shows — a player can have
   // more than one row here over time (e.g. a declined request followed by a new one to a
   // different coach), but only the latest is relevant to surface on Settings.
   const currentCoachLink =
@@ -7983,447 +8492,220 @@ function SettingsScreen({
       ? [...myCoachLinks].sort((a, b) => (b.requestedAt || 0) - (a.requestedAt || 0))[0]
       : null;
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
+  const [infoKey, setInfoKey] = useState(null);
+  const [sampleOpen, setSampleOpen] = useState(false);
+  const sampleTotal = sampleDataAreas.reduce((a, area) => a + area.count, 0);
+  const baselineLabel = (BASELINE_OPTIONS.find((b) => b.key === baselineHandicap) || {}).label || "";
+  const info = (k) => <InlineInfoButton onClick={() => setInfoKey(k)} />;
+  const groupStyle = {
+    background: `${COLORS.card || "#262624"}cc`,
+    border: `1px solid ${COLORS.creamDim}1f`,
+    borderRadius: 14,
+    marginBottom: 12,
+    overflow: "hidden",
+  };
+  const outlineBtn = (color) => ({
+    flex: 1,
+    padding: "10px 0",
+    borderRadius: 10,
+    border: `1px solid ${color}`,
+    background: "transparent",
+    color: color,
+    fontFamily: SYS_FONT,
+    fontSize: 13,
+    letterSpacing: 0.5,
+    cursor: "pointer",
+  });
+  const linkStyle = {
+    background: "none",
+    border: "none",
+    padding: 0,
+    color: COLORS.cream,
+    fontFamily: SYS_FONT,
+    fontSize: 13,
+    textDecoration: "underline",
+    textUnderlineOffset: 3,
+    cursor: "pointer",
+  };
+
+  const coachRight = !currentCoachLink
+    ? "None ›"
+    : currentCoachLink.status === "approved"
+    ? <span style={{ color: COLORS.fairwayLight }}>Connected</span>
+    : currentCoachLink.status === "pending"
+    ? <span style={{ color: COLORS.sand }}>Pending</span>
+    : "None ›";
+
   return (
     <div>
       <div style={{ marginBottom: 16 }}>
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 24, letterSpacing: 1, lineHeight: 1 }}>SETTINGS</div>
+        <div style={{ fontFamily: SYS_FONT, fontSize: 24, letterSpacing: 1, lineHeight: 1 }}>SETTINGS</div>
       </div>
 
-      <Card>
-        <SectionLabel>Baseline</SectionLabel>
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, marginTop: 4, lineHeight: 1.5 }}>
-          Strokes gained everywhere in the app is measured against this level. Round-level data
-          converted to a flat per-shot offset — a useful approximation, not a precise
-          distance-calibrated model like the PGA Tour numbers. Distance Control's and Short
-          Game's Par/Birdie/Eagle scoring also follow this level — every tier from PGA Tour down
-          to 30 HCP has its own bands.
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 6, marginTop: 12 }}>
-          {BASELINE_OPTIONS.map((b) => (
-            <button
-              key={b.key}
-              onClick={() => onSetBaseline(b.key)}
-              style={{
-                padding: "9px 2px",
-                borderRadius: 8,
-                border: baselineHandicap === b.key ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
-                background: baselineHandicap === b.key ? COLORS.fairway : "transparent",
-                color: baselineHandicap === b.key ? COLORS.cream : COLORS.creamDim,
-                fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                fontSize: 10,
-                letterSpacing: 0.3,
-                cursor: "pointer",
-              }}
-            >
-              {b.label}
-            </button>
-          ))}
-        </div>
-      </Card>
-
-      <Card style={{ marginTop: 12 }}>
-        <SectionLabel>Units</SectionLabel>
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, marginTop: 4, lineHeight: 1.5 }}>
-          Distances are always calculated internally in yards/feet, then converted for display —
-          switching units won't change past sessions.
-        </div>
-        <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-          <button
-            onClick={() => onSetUnits("imperial")}
-            style={{
-              flex: 1,
-              padding: "10px 0",
-              borderRadius: 10,
-              border: units === "imperial" ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
-              background: units === "imperial" ? COLORS.fairway : "transparent",
-              color: units === "imperial" ? COLORS.cream : COLORS.creamDim,
-              fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-              fontSize: 16,
-              letterSpacing: 1,
-              cursor: "pointer",
-            }}
-          >
-            IMPERIAL (YD/FT)
-          </button>
-          <button
-            onClick={() => onSetUnits("metric")}
-            style={{
-              flex: 1,
-              padding: "10px 0",
-              borderRadius: 10,
-              border: units === "metric" ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
-              background: units === "metric" ? COLORS.fairway : "transparent",
-              color: units === "metric" ? COLORS.cream : COLORS.creamDim,
-              fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-              fontSize: 16,
-              letterSpacing: 1,
-              cursor: "pointer",
-            }}
-          >
-            METRIC (M)
-          </button>
-        </div>
-      </Card>
-
-      <Card style={{ marginTop: 12 }}>
-        <SectionLabel>Range tracking</SectionLabel>
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, marginTop: 4, lineHeight: 1.5 }}>
-          Without a launch monitor or distance measuring device, exact carry distances aren't
-          reliable. Switch to self-rating and score each shot out of 5 instead — strokes gained and
-          miss-distance stats won't apply to those sessions, but you'll still see useful trends.
-        </div>
-        <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-          <button
-            onClick={() => onSetRangeTrackingMode("distance")}
-            style={{
-              flex: 1,
-              padding: "10px 0",
-              borderRadius: 10,
-              border: rangeTrackingMode === "distance" ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
-              background: rangeTrackingMode === "distance" ? COLORS.fairway : "transparent",
-              color: rangeTrackingMode === "distance" ? COLORS.cream : COLORS.creamDim,
-              fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-              fontSize: 14,
-              letterSpacing: 1,
-              cursor: "pointer",
-            }}
-          >
-            ENTER DISTANCE
-          </button>
-          <button
-            onClick={() => onSetRangeTrackingMode("rating")}
-            style={{
-              flex: 1,
-              padding: "10px 0",
-              borderRadius: 10,
-              border: rangeTrackingMode === "rating" ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
-              background: rangeTrackingMode === "rating" ? COLORS.fairway : "transparent",
-              color: rangeTrackingMode === "rating" ? COLORS.cream : COLORS.creamDim,
-              fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-              fontSize: 14,
-              letterSpacing: 1,
-              cursor: "pointer",
-            }}
-          >
-            RATE OUT OF 5
-          </button>
-        </div>
-      </Card>
-
-      <Card style={{ marginTop: 12 }}>
-        <SectionLabel>Profile</SectionLabel>
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 20, marginTop: 6, color: COLORS.cream }}>
-          {profileName}
-        </div>
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, marginTop: 4, lineHeight: 1.5 }}>
-          Your data is synced to your account, not just this device — sign in with the same email
-          on another phone or browser and it'll all be there. Export a backup any time if you want
-          a local copy too.
-        </div>
-        <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-          <button
-            onClick={onExportData}
-            style={{
-              flex: 1,
-              padding: "10px 0",
-              borderRadius: 10,
-              border: `1px solid ${COLORS.creamDim}33`,
-              background: "transparent",
-              color: COLORS.cream,
-              fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-              fontSize: 13,
-              letterSpacing: 0.5,
-              cursor: "pointer",
-            }}
-          >
-            EXPORT DATA
-          </button>
-          <label
-            style={{
-              flex: 1,
-              padding: "10px 0",
-              borderRadius: 10,
-              border: `1px solid ${COLORS.creamDim}33`,
-              background: "transparent",
-              color: COLORS.cream,
-              fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-              fontSize: 13,
-              letterSpacing: 0.5,
-              cursor: "pointer",
-              textAlign: "center",
-              display: "block",
-            }}
-          >
-            IMPORT DATA
-            <input
-              type="file"
-              accept="application/json"
-              onChange={(e) => e.target.files[0] && onImportData(e.target.files[0])}
-              style={{ display: "none" }}
-            />
-          </label>
-        </div>
-        <button
-          onClick={onCreateProfile}
-          style={{
-            width: "100%",
-            marginTop: 12,
-            padding: "10px 0",
-            borderRadius: 10,
-            border: `1px solid ${COLORS.fairwayLight}`,
-            background: "transparent",
-            color: COLORS.fairwayLight,
-            fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-            fontSize: 11,
-            letterSpacing: 0.5,
-            cursor: "pointer",
-          }}
-        >
-          + CREATE NEW PROFILE
-        </button>
-        <div
-          style={{
-            fontFamily: "'Inter', sans-serif",
-            fontSize: 11,
-            color: COLORS.creamDim,
-            marginTop: 6,
-            lineHeight: 1.4,
-          }}
-        >
-          Starts fresh setup for a new player. This profile stays saved — switch back to it anytime.
-        </div>
-        <button
-          onClick={onSwitchProfile}
-          style={{
-            width: "100%",
-            marginTop: 8,
-            padding: "10px 0",
-            borderRadius: 10,
-            border: `1px solid ${COLORS.creamDim}33`,
-            background: "transparent",
-            color: COLORS.creamDim,
-            fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-            fontSize: 11,
-            letterSpacing: 0.5,
-            cursor: "pointer",
-          }}
-        >
-          SIGN OUT
-        </button>
-      </Card>
-
-      <Card style={{ marginTop: 12 }}>
-        <SectionLabel>Coach</SectionLabel>
-        {!currentCoachLink && (
-          <>
-            <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, marginTop: 4, lineHeight: 1.5 }}>
-              Search for your coach and send them a request — once they approve it, they'll be
-              able to see your stats and help you focus your practice.
-            </div>
-            <button
-              onClick={onOpenAddCoach}
-              style={{
-                width: "100%",
-                marginTop: 10,
-                padding: "11px 0",
-                borderRadius: 10,
-                border: `1px solid ${COLORS.fairwayLight}66`,
-                background: "transparent",
-                color: COLORS.fairwayLight,
-                fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                fontSize: 15,
-                letterSpacing: 0.5,
-                cursor: "pointer",
-              }}
-            >
-              ADD COACH
-            </button>
-          </>
-        )}
-        {currentCoachLink && currentCoachLink.status === "pending" && (
-          <>
-            <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 18, marginTop: 6, color: COLORS.cream }}>
-              {currentCoachLink.coachName}
-            </div>
-            <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.sand, marginTop: 4 }}>
-              Request pending — waiting for them to approve
-            </div>
-            <button
-              onClick={onOpenAddCoach}
-              style={{
-                width: "100%",
-                marginTop: 10,
-                padding: "10px 0",
-                borderRadius: 10,
-                border: `1px solid ${COLORS.creamDim}33`,
-                background: "transparent",
-                color: COLORS.creamDim,
-                fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                fontSize: 11,
-                letterSpacing: 0.5,
-                cursor: "pointer",
-              }}
-            >
-              VIEW / MANAGE
-            </button>
-          </>
-        )}
-        {currentCoachLink && currentCoachLink.status === "approved" && (
-          <>
-            <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 18, marginTop: 6, color: COLORS.cream }}>
-              {currentCoachLink.coachName}
-            </div>
-            <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.fairwayLight, marginTop: 4 }}>
-              Connected — they can see your stats
-            </div>
-            {!confirmingDisconnect && (
+      <div style={groupStyle}>
+        <SettingsRow first>
+          <SettingsLine left={<>Baseline {info("baseline")}</>} right={baselineLabel} />
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 6, marginTop: 11 }}>
+            {BASELINE_OPTIONS.map((b) => (
               <button
-                onClick={() => setConfirmingDisconnect(true)}
+                key={b.key}
+                onClick={() => onSetBaseline(b.key)}
                 style={{
-                  width: "100%",
-                  marginTop: 10,
-                  padding: "10px 0",
-                  borderRadius: 10,
-                  border: `1px solid ${COLORS.creamDim}33`,
-                  background: "transparent",
-                  color: COLORS.creamDim,
-                  fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                  fontSize: 11,
-                  letterSpacing: 0.5,
+                  padding: "9px 2px",
+                  borderRadius: 8,
+                  border: baselineHandicap === b.key ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
+                  background: baselineHandicap === b.key ? COLORS.fairway : "transparent",
+                  color: baselineHandicap === b.key ? COLORS.cream : COLORS.creamDim,
+                  fontFamily: SYS_FONT,
+                  fontSize: 10,
+                  letterSpacing: 0.3,
                   cursor: "pointer",
                 }}
               >
-                DISCONNECT COACH
+                {b.label}
               </button>
-            )}
-            {confirmingDisconnect && (
-              <>
-                <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, marginTop: 10, lineHeight: 1.5 }}>
-                  Remove {currentCoachLink.coachName}? They'll lose access to your stats and you'll
-                  need to send a new request to reconnect.
-                </div>
-                <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-                  <button
-                    onClick={() => setConfirmingDisconnect(false)}
-                    style={{
-                      flex: 1,
-                      padding: "10px 0",
-                      borderRadius: 10,
-                      border: `1px solid ${COLORS.creamDim}33`,
-                      background: "transparent",
-                      color: COLORS.creamDim,
-                      fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                      fontSize: 14,
-                      letterSpacing: 0.5,
-                      cursor: "pointer",
-                    }}
-                  >
-                    CANCEL
-                  </button>
-                  <button
-                    onClick={() => {
-                      setConfirmingDisconnect(false);
-                      onDisconnectCoach(currentCoachLink.coachId);
-                    }}
-                    style={{
-                      flex: 1,
-                      padding: "10px 0",
-                      borderRadius: 10,
-                      border: `1px solid ${COLORS.flag}66`,
-                      background: "transparent",
-                      color: COLORS.flag,
-                      fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                      fontSize: 14,
-                      letterSpacing: 0.5,
-                      cursor: "pointer",
-                    }}
-                  >
-                    DISCONNECT
-                  </button>
-                </div>
-              </>
-            )}
-          </>
-        )}
-        {currentCoachLink && currentCoachLink.status === "declined" && (
-          <>
-            <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, marginTop: 4, lineHeight: 1.5 }}>
-              Your request to {currentCoachLink.coachName} wasn't accepted. You can search for a
-              different coach, or try again.
+            ))}
+          </div>
+        </SettingsRow>
+        <SettingsRow>
+          <SettingsLine
+            left={<>Units {info("units")}</>}
+            right={
+              <SettingsSegmented
+                value={units}
+                onChange={onSetUnits}
+                options={[
+                  { key: "imperial", label: "Yards / ft" },
+                  { key: "metric", label: "Metres" },
+                ]}
+              />
+            }
+          />
+        </SettingsRow>
+        <SettingsRow>
+          <SettingsLine
+            left={<>Range tracking {info("range")}</>}
+            right={
+              <SettingsSegmented
+                value={rangeTrackingMode}
+                onChange={onSetRangeTrackingMode}
+                options={[
+                  { key: "distance", label: "Distance" },
+                  { key: "rating", label: "Rate /5" },
+                ]}
+              />
+            }
+          />
+        </SettingsRow>
+      </div>
+
+      <div style={groupStyle}>
+        <SettingsRow first>
+          <SettingsLine
+            left={<>{profileName} <span style={{ color: COLORS.creamDim, fontSize: 13 }}>· signed in</span></>}
+            right={<button onClick={onSwitchProfile} style={{ ...linkStyle, color: COLORS.flag }}>Sign out</button>}
+          />
+        </SettingsRow>
+        <SettingsRow>
+          <SettingsLine
+            left={<>Coach {info("coach")}</>}
+            right={coachRight}
+            onClick={!currentCoachLink || currentCoachLink.status !== "approved" ? onOpenAddCoach : undefined}
+          />
+          {currentCoachLink && (
+            <div style={{ fontFamily: SYS_FONT, fontSize: 12, color: COLORS.creamDim, marginTop: 6 }}>
+              {currentCoachLink.status === "declined"
+                ? `Your request to ${currentCoachLink.coachName} wasn't accepted. Tap Coach to try again or pick someone else.`
+                : currentCoachLink.coachName}
             </div>
-            <button
-              onClick={onOpenAddCoach}
-              style={{
-                width: "100%",
-                marginTop: 10,
-                padding: "11px 0",
-                borderRadius: 10,
-                border: `1px solid ${COLORS.fairwayLight}66`,
-                background: "transparent",
-                color: COLORS.fairwayLight,
-                fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                fontSize: 15,
-                letterSpacing: 0.5,
-                cursor: "pointer",
-              }}
-            >
-              ADD COACH
-            </button>
-          </>
-        )}
-      </Card>
+          )}
+          {currentCoachLink && currentCoachLink.status === "pending" && (
+            <button onClick={onOpenAddCoach} style={{ ...linkStyle, marginTop: 6, color: COLORS.creamDim }}>View / manage request</button>
+          )}
+          {currentCoachLink && currentCoachLink.status === "approved" && !confirmingDisconnect && (
+            <button onClick={() => setConfirmingDisconnect(true)} style={{ ...linkStyle, marginTop: 6, color: COLORS.creamDim }}>Disconnect coach</button>
+          )}
+          {currentCoachLink && currentCoachLink.status === "approved" && confirmingDisconnect && (
+            <>
+              <div style={{ fontFamily: SYS_FONT, fontSize: 12, color: COLORS.creamDim, marginTop: 8, lineHeight: 1.5 }}>
+                Remove {currentCoachLink.coachName}? They'll lose access to your stats and you'll need to send a new request to reconnect.
+              </div>
+              <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                <button onClick={() => setConfirmingDisconnect(false)} style={outlineBtn(`${COLORS.creamDim}66`)}>CANCEL</button>
+                <button
+                  onClick={() => {
+                    setConfirmingDisconnect(false);
+                    onDisconnectCoach(currentCoachLink.coachId);
+                  }}
+                  style={outlineBtn(COLORS.flag)}
+                >
+                  DISCONNECT
+                </button>
+              </div>
+            </>
+          )}
+        </SettingsRow>
+        <SettingsRow>
+          <SettingsLine
+            left={<>Backup {info("backup")}</>}
+            right={
+              <div style={{ display: "flex", gap: 16 }}>
+                <button onClick={onExportData} style={linkStyle}>Export</button>
+                <label style={{ ...linkStyle, cursor: "pointer" }}>
+                  Import
+                  <input
+                    type="file"
+                    accept="application/json"
+                    onChange={(e) => e.target.files[0] && onImportData(e.target.files[0])}
+                    style={{ display: "none" }}
+                  />
+                </label>
+              </div>
+            }
+          />
+        </SettingsRow>
+        <SettingsRow>
+          <SettingsLine left="Add another player" right="›" onClick={onCreateProfile} />
+        </SettingsRow>
+      </div>
 
-      <Card style={{ marginTop: 12 }}>
-        <SectionLabel>Sample data</SectionLabel>
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, marginTop: 4, lineHeight: 1.5 }}>
-          Load 10 generated sample sessions into every section at once to try out Analysis, or
-          clear all of them to start fresh. Applies only to this profile.
-        </div>
+      <div style={groupStyle}>
+        <SettingsRow first>
+          <SettingsLine
+            left={<>Sample data {info("sample")}</>}
+            right={`${sampleTotal} session${sampleTotal === 1 ? "" : "s"} ${sampleOpen ? "⌄" : "›"}`}
+            onClick={() => setSampleOpen((o) => !o)}
+          />
+          {sampleOpen && (
+            <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+              <button onClick={onLoadAllSampleData} style={outlineBtn(`${COLORS.sand}99`)}>+ ADD 10 PER SECTION</button>
+              <button
+                onClick={onClearAllSampleData}
+                disabled={sampleTotal === 0}
+                style={{
+                  ...outlineBtn(sampleTotal === 0 ? `${COLORS.creamDim}33` : COLORS.flag),
+                  cursor: sampleTotal === 0 ? "not-allowed" : "pointer",
+                }}
+              >
+                CLEAR ALL
+              </button>
+            </div>
+          )}
+        </SettingsRow>
+      </div>
 
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, marginTop: 12 }}>
-          {sampleDataAreas.reduce((a, area) => a + area.count, 0)} sample session
-          {sampleDataAreas.reduce((a, area) => a + area.count, 0) === 1 ? "" : "s"} across every section
-        </div>
-
-        <button
-          onClick={onLoadAllSampleData}
-          style={{
-            width: "100%",
-            marginTop: 10,
-            padding: "11px 0",
-            borderRadius: 10,
-            border: `1px solid ${COLORS.sand}66`,
-            background: "transparent",
-            color: COLORS.sand,
-            fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-            fontSize: 15,
-            letterSpacing: 0.5,
-            cursor: "pointer",
-          }}
-        >
-          + ADD 10 SAMPLE SESSIONS TO EVERY SECTION
-        </button>
-
-        <button
-          onClick={onClearAllSampleData}
-          disabled={sampleDataAreas.every((area) => area.count === 0)}
-          style={{
-            width: "100%",
-            marginTop: 8,
-            padding: "11px 0",
-            borderRadius: 10,
-            border: `1px solid ${sampleDataAreas.every((area) => area.count === 0) ? COLORS.creamDim + "33" : COLORS.flag}`,
-            background: "transparent",
-            color: sampleDataAreas.every((area) => area.count === 0) ? COLORS.creamDim : COLORS.flag,
-            fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-            fontSize: 15,
-            letterSpacing: 0.5,
-            cursor: sampleDataAreas.every((area) => area.count === 0) ? "not-allowed" : "pointer",
-          }}
-        >
-          CLEAR ALL SECTIONS
-        </button>
-      </Card>
+      <div style={groupStyle}>
+        <SettingsRow first>
+          <SettingsLine
+            left={<>Contact us {info("contact")}</>}
+            right={
+              <a href="mailto:info@thepracticeapp.co.uk" style={{ ...linkStyle, textDecoration: "underline" }}>
+                info@thepracticeapp.co.uk
+              </a>
+            }
+          />
+        </SettingsRow>
+      </div>
 
       <button
         onClick={onBack}
@@ -8435,7 +8717,7 @@ function SettingsScreen({
           border: `1px solid ${COLORS.creamDim}33`,
           background: "transparent",
           color: COLORS.cream,
-          fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+          fontFamily: SYS_FONT,
           fontSize: 18,
           letterSpacing: 1,
           cursor: "pointer",
@@ -8443,6 +8725,8 @@ function SettingsScreen({
       >
         BACK
       </button>
+
+      <SettingsInfoSheet infoKey={infoKey} onClose={() => setInfoKey(null)} />
     </div>
   );
 }
@@ -8884,26 +9168,6 @@ function AnalysisScreen({
         </div>
       </div>
 
-      <button
-        onClick={() => onSectionChange("coach")}
-        className="no-print"
-        style={{
-          width: "100%",
-          marginBottom: 14,
-          padding: "12px 0",
-          borderRadius: 10,
-          border: section === "coach" ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.sand}88`,
-          background: section === "coach" ? COLORS.fairway : "transparent",
-          color: section === "coach" ? COLORS.cream : COLORS.sand,
-          fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-          fontSize: 16,
-          letterSpacing: 1,
-          cursor: "pointer",
-        }}
-      >
-        ★ COACH SUMMARY — ONE-PAGE OVERVIEW
-      </button>
-
       <div className="no-print" style={{ display: "flex", gap: 6, marginBottom: 18 }}>
         {ANALYSIS_SECTIONS.map((s) => (
           <button
@@ -8990,6 +9254,27 @@ function AnalysisScreen({
           onEditSessionShot={onEditTeeSessionShot}
           units={units}
         />
+      )}
+
+      {section !== "coach" && (
+        <div className="no-print" style={{ textAlign: "center", marginTop: 18 }}>
+          <button
+            onClick={() => onSectionChange("coach")}
+            style={{
+              background: "none",
+              border: "none",
+              padding: 4,
+              color: COLORS.creamDim,
+              fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+              fontSize: 12,
+              textDecoration: "underline",
+              textUnderlineOffset: 3,
+              cursor: "pointer",
+            }}
+          >
+            ★ Coach summary — one-page overview
+          </button>
+        </div>
       )}
 
       <button
@@ -9839,10 +10124,13 @@ function ShortGameAnalysisBody({ history, loaded, onDeleteSession, onEditSession
 }
 
 function RangeAnalysisHub({ history, loaded, onDeleteSession, onEditSessionShot, units }) {
-  const [subTab, setSubTab] = useState("distance"); // distance | rating
+  const [subTab, setSubTab] = useState("distance"); // distance | rating | nineBall
 
   const distanceHistory = history.filter((s) => s.mode !== "rating");
   const ratingHistory = history.filter((s) => s.mode === "rating");
+  // Players who never use self-rating don't see the SELF-RATED tab at all (it reappears as soon as
+  // they have a self-rated session, or if they're currently on it).
+  const showRatingTab = ratingHistory.length > 0 || subTab === "rating";
 
   return (
     <div>
@@ -9864,6 +10152,7 @@ function RangeAnalysisHub({ history, loaded, onDeleteSession, onEditSessionShot,
         >
           DISTANCE
         </button>
+        {showRatingTab && (
         <button
           onClick={() => setSubTab("rating")}
           style={{
@@ -9881,6 +10170,24 @@ function RangeAnalysisHub({ history, loaded, onDeleteSession, onEditSessionShot,
         >
           SELF-RATED
         </button>
+        )}
+        <button
+          onClick={() => setSubTab("nineBall")}
+          style={{
+            flex: 1,
+            padding: "9px 4px",
+            borderRadius: 8,
+            border: subTab === "nineBall" ? `1px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
+            background: subTab === "nineBall" ? COLORS.fairway : "transparent",
+            color: subTab === "nineBall" ? COLORS.cream : COLORS.creamDim,
+            fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+            fontSize: 11,
+            letterSpacing: 0.5,
+            cursor: "pointer",
+          }}
+        >
+          9-BALL
+        </button>
       </div>
 
       {subTab === "distance" && (
@@ -9892,6 +10199,7 @@ function RangeAnalysisHub({ history, loaded, onDeleteSession, onEditSessionShot,
           units={units}
         />
       )}
+      {subTab === "nineBall" && <NineBallAnalysisBody units={units} />}
       {subTab === "rating" && (
         <RangeRatingAnalysisBody
           history={ratingHistory}
@@ -11112,6 +11420,21 @@ function TeeAccuracyIcon() {
     </svg>
   );
 }
+function NineBallIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={COLORS.fairway} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="5" cy="5" r="2" />
+      <circle cx="12" cy="5" r="2" />
+      <circle cx="19" cy="5" r="2" />
+      <circle cx="5" cy="12" r="2" />
+      <circle cx="12" cy="12" r="2" />
+      <circle cx="19" cy="12" r="2" />
+      <circle cx="5" cy="19" r="2" />
+      <circle cx="12" cy="19" r="2" />
+      <circle cx="19" cy="19" r="2" />
+    </svg>
+  );
+}
 function GappingIcon() {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={COLORS.fairway} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -12073,6 +12396,185 @@ function RangeSessionDetailModal({ session, units, onEditShot, onClose }) {
   );
 }
 
+// ===== Welcome screen — shown once each time the app is opened. Suggests up to 3 focus areas from
+// the player's own saved data: biggest strokes-gained leak, a one-sided miss pattern, or an area
+// not practised for 10+ days. Tapping a card opens that drill's setup, pre-filled. =====
+function welcomeDaysSince(dateStr) {
+  const t = new Date(dateStr).getTime();
+  if (!t) return null;
+  return Math.max(0, Math.floor((Date.now() - t) / 86400000));
+}
+function welcomeAgo(days) {
+  if (days === 0) return "today";
+  if (days === 1) return "yesterday";
+  return `${days} days ago`;
+}
+
+function buildWelcomeSuggestions({ history, teeHistory, shortHistory, puttHistory, units }) {
+  const distHistory = (history || []).filter((s) => s.mode !== "rating" && s.shots && s.shots.length);
+  const areas = [
+    { name: "Distance Control", screen: "setup", list: distHistory },
+    { name: "Tee Accuracy", screen: "teeaccuracy", list: teeHistory || [] },
+    { name: "Short Game", screen: "shortgame", list: shortHistory || [] },
+    { name: "Putting", screen: "putting", list: puttHistory || [] },
+  ].map((a) => {
+    const dates = a.list.map((s) => new Date(s.date).getTime()).filter((t) => t);
+    const last = dates.length ? Math.max(...dates) : null;
+    return { ...a, last, days: last ? welcomeDaysSince(new Date(last).toISOString()) : null };
+  });
+
+  const practised = areas.filter((a) => a.last);
+  const lastArea = practised.length ? practised.reduce((b, a) => (a.last > b.last ? a : b)) : null;
+  const out = [];
+  const ul = longUnitLabel(units);
+
+  // 1. Biggest strokes-gained leak: weakest 10-yard Distance Control band over recent sessions.
+  const recent = [...distHistory].sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 10);
+  const rows = flattenShots(recent);
+  const byBand = {};
+  rows.forEach((r) => {
+    (byBand[r.bucket] = byBand[r.bucket] || []).push(r.sg);
+  });
+  const bands = Object.entries(byBand)
+    .filter(([, v]) => v.length >= 4)
+    .map(([b, v]) => ({ band: b, avg: avg(v) }))
+    .sort((a, b) => a.avg - b.avg);
+  if (bands.length && bands[0].avg < -0.05) {
+    const start = bucketSortKey(bands[0].band);
+    out.push({
+      key: "leak",
+      tag: "BIGGEST LEAK",
+      tagColor: COLORS.flag,
+      title: `Distance Control: ${ydsToUnitRound(start, units)}–${ydsToUnitRound(start + 20, units)}${ul}`,
+      why: `Your ${ydsToUnitRound(start, units)}–${ydsToUnitRound(start + 10, units)}${ul} shots lose the most — ${formatSG(bands[0].avg)} strokes gained per shot.`,
+      action: { screen: "setup", minDist: start, maxDist: start + 20 },
+    });
+  }
+
+  // 2. One-sided miss pattern (65%+ of recent misses on one side).
+  const teeRecent = [...(teeHistory || [])].sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 5);
+  const teeShots = teeRecent.flatMap((s) => s.shots || []);
+  const nL = teeShots.filter((s) => !s.hit && s.miss === "L").length;
+  const nR = teeShots.filter((s) => !s.hit && s.miss === "R").length;
+  if (nL + nR >= 6 && Math.max(nL, nR) / (nL + nR) >= 0.65) {
+    const side = nL > nR ? "left" : "right";
+    out.push({
+      key: "miss",
+      tag: "MISS PATTERN",
+      tagColor: COLORS.sand,
+      title: `Tee Accuracy: misses go ${side}`,
+      why: `${Math.round((Math.max(nL, nR) / (nL + nR)) * 100)}% of your recent tee misses finished ${side}.`,
+      action: { screen: "teeaccuracy", teeClubs: ["driver"] },
+    });
+  } else {
+    const off = rows.filter((r) => r.off !== undefined);
+    const dt = dispersionTendency(off);
+    if (dt && dt.n >= 8 && dt.left + dt.right >= 40 && Math.max(dt.left, dt.right) / (dt.left + dt.right) >= 0.65) {
+      const side = dt.left > dt.right ? "left" : "right";
+      out.push({
+        key: "miss",
+        tag: "MISS PATTERN",
+        tagColor: COLORS.sand,
+        title: `Distance Control: misses go ${side}`,
+        why: `${Math.round((Math.max(dt.left, dt.right) / (dt.left + dt.right)) * 100)}% of your recent off-line shots finished ${side} of the pin.`,
+        action: { screen: "setup" },
+      });
+    }
+  }
+
+  // 3. Most neglected area (10+ days since last session).
+  const stale = practised.filter((a) => a.days >= 10).sort((a, b) => b.days - a.days)[0];
+  if (stale) {
+    out.push({
+      key: "stale",
+      tag: "NEGLECTED",
+      tagColor: COLORS.creamDim,
+      title: stale.name,
+      why: `Last practised ${stale.days} days ago.`,
+      action: { screen: stale.screen },
+    });
+  }
+
+  return {
+    suggestions: out.slice(0, 3),
+    lastLine: lastArea ? `Last practised ${welcomeAgo(lastArea.days)} · ${lastArea.name}` : null,
+    isNew: practised.length === 0,
+  };
+}
+
+function WelcomeScreen({ profileName, data, onPick, onSkip }) {
+  const first = (profileName || "").trim().split(/\s+/)[0] || "";
+  const { suggestions, lastLine, isNew } = data;
+  const goalLabel = isNew
+    ? "Pick a drill to get started"
+    : suggestions.length
+    ? "Here's what to work on today"
+    : "You're on track — pick any drill";
+  return (
+    <div>
+      <div style={{ marginBottom: 18 }}>
+        <div style={{ fontFamily: SYS_FONT, fontSize: 11, color: COLORS.creamDim, letterSpacing: 1.5 }}>WELCOME</div>
+        <div style={{ fontFamily: SYS_FONT, fontSize: 30, marginTop: 2 }}>{first ? `Welcome, ${first}` : "Welcome"}</div>
+        {lastLine && <div style={{ fontFamily: SYS_FONT, fontSize: 12, color: COLORS.creamDim, marginTop: 4 }}>{lastLine}</div>}
+      </div>
+
+      <div style={{ fontFamily: SYS_FONT, fontSize: 13, color: COLORS.cream, marginBottom: 10 }}>{goalLabel}</div>
+
+      {suggestions.map((s) => (
+        <button
+          key={s.key}
+          onClick={() => onPick(s.action)}
+          style={{
+            display: "block",
+            width: "100%",
+            textAlign: "left",
+            marginBottom: 10,
+            padding: "14px 16px",
+            borderRadius: 14,
+            border: `1px solid ${COLORS.creamDim}33`,
+            background: `${COLORS.turf}99`,
+            color: COLORS.cream,
+            fontFamily: SYS_FONT,
+            cursor: "pointer",
+          }}
+        >
+          <div style={{ fontSize: 10, letterSpacing: 1.5, color: s.tagColor, fontWeight: 700 }}>{s.tag}</div>
+          <div style={{ fontSize: 17, marginTop: 4 }}>{s.title}</div>
+          <div style={{ fontSize: 12, color: COLORS.creamDim, marginTop: 4, lineHeight: 1.45 }}>{s.why}</div>
+          <div style={{ fontSize: 12, color: COLORS.fairwayLight, marginTop: 8 }}>Open drill ›</div>
+        </button>
+      ))}
+
+      <button
+        onClick={() => (suggestions.length ? onPick(suggestions[0].action) : onSkip())}
+        style={{
+          width: "100%",
+          marginTop: 6,
+          padding: "14px 0",
+          borderRadius: 12,
+          border: "none",
+          background: COLORS.fairway,
+          color: COLORS.cream,
+          fontFamily: SYS_FONT,
+          fontSize: 18,
+          letterSpacing: 2,
+          cursor: "pointer",
+        }}
+      >
+        {suggestions.length ? "LET'S GO" : "CHOOSE A DRILL"}
+      </button>
+      <div style={{ textAlign: "center", marginTop: 12 }}>
+        <button
+          onClick={onSkip}
+          style={{ background: "none", border: "none", color: COLORS.creamDim, fontFamily: SYS_FONT, fontSize: 13, textDecoration: "underline", textUnderlineOffset: 3, cursor: "pointer" }}
+        >
+          Skip
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function HomeScreen({ onNavigate }) {
   const [infoKey, setInfoKey] = useState(null);
 
@@ -12341,6 +12843,40 @@ function TeeAccuracySetupScreen({
   );
 }
 
+// ===== Compact "app feel" helpers — shared by every drill screen so each fits one phone screen =====
+// One-row stats strip: cells = [{label, value, color?, extra?}]
+function CompactStatStrip({ cells, style }) {
+  return (
+    <div style={{ display: "flex", marginTop: 8, background: `${COLORS.turf}aa`, border: `1px solid ${COLORS.creamDim}22`, borderRadius: 10, ...style }}>
+      {cells.map((c, i) => (
+        <div key={i} style={{ flex: 1, minWidth: 0, textAlign: "center", padding: "7px 2px" }}>
+          <div style={{ fontSize: 8, color: COLORS.creamDim, fontFamily: DISP_FONT, letterSpacing: 0.8 }}>
+            {c.label}
+            {c.extra}
+          </div>
+          <div style={{ fontSize: 16, color: c.color || COLORS.cream, fontFamily: DISP_FONT, marginTop: 2, whiteSpace: "nowrap" }}>{c.value}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+// Header for a shot log that shows the last 3 entries with an "all N ▾" toggle.
+function LastShotsHeader({ count, expanded, onToggle, noun = "shots" }) {
+  return (
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+      <SectionLabel>{expanded || count <= 3 ? "This session — tap to amend" : `Last 3 ${noun} — tap to amend`}</SectionLabel>
+      {count > 3 && (
+        <div
+          onClick={onToggle}
+          style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, textDecoration: "underline", textUnderlineOffset: 3, cursor: "pointer" }}
+        >
+          {expanded ? "show less" : `all ${count} ▾`}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TeeAccuracyPracticeScreen({
   shots,
   shotCount,
@@ -12358,99 +12894,84 @@ function TeeAccuracyPracticeScreen({
   const unitLabel = longUnitLabel(units);
   const hitSoFar = shots.filter((s) => s.hit).length;
   const hitPctSoFar = shots.length ? (hitSoFar / shots.length) * 100 : null;
+  const [showAllShots, setShowAllShots] = useState(false);
+  const SYS = "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
 
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 5 }}>
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim }}>
+        <div style={{ fontFamily: SYS, fontSize: 11, color: COLORS.creamDim }}>
           SHOT {shotNum} OF {shotCount}
         </div>
         <div
           onClick={onExit}
-          style={{
-            fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-            fontSize: 10,
-            color: COLORS.creamDim,
-            cursor: "pointer",
-            textDecoration: "underline",
-            textUnderlineOffset: 3,
-          }}
+          style={{ fontFamily: SYS, fontSize: 10, color: COLORS.creamDim, cursor: "pointer", textDecoration: "underline", textUnderlineOffset: 3 }}
         >
           EXIT
         </div>
       </div>
 
-      <Card>
-        <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: 12, color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", letterSpacing: 2 }}>
-            CLUB
+      <Card style={{ padding: "12px 14px" }}>
+        {/* Compact club row: label + fairway width left, club name right */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: SYS, letterSpacing: 2 }}>CLUB</div>
+            <div style={{ fontFamily: SYS, fontSize: 11, color: COLORS.creamDim, marginTop: 3 }}>
+              {ydsToUnitRound(fairwayWidth, units)}
+              {unitLabel} wide fairway
+            </div>
           </div>
-          <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 44, lineHeight: 1, color: COLORS.flag, marginTop: 2 }}>
-            {CLUB_LABELS[currentClub]}
-          </div>
-          <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, marginTop: 6 }}>
-            Aiming at a {ydsToUnitRound(fairwayWidth, units)}
-            {unitLabel} wide fairway
-          </div>
+          <div style={{ fontFamily: SYS, fontSize: 34, lineHeight: 1, color: COLORS.flag, textAlign: "right" }}>{CLUB_LABELS[currentClub]}</div>
         </div>
 
-        <div style={{ marginTop: 16 }}>
-          <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", marginBottom: 8, textAlign: "center" }}>
-            DID YOU FIND THE FAIRWAY?
-          </div>
-          <div style={{ display: "flex", gap: 8 }}>
-            {[
-              { key: "L", label: "◄ LEFT", sub: "MISS", color: COLORS.flag, flex: 1, onClick: () => onSubmit(false, "L") },
-              { key: "H", label: "HIT", sub: "", color: COLORS.fairway, flex: 1.3, filled: true, onClick: () => onSubmit(true) },
-              { key: "R", label: "RIGHT ►", sub: "MISS", color: COLORS.sand, flex: 1, onClick: () => onSubmit(false, "R") },
-            ].map((b) => (
-              <button
-                key={b.key}
-                onClick={b.onClick}
-                style={{
-                  flex: b.flex,
-                  padding: "16px 0",
-                  borderRadius: 12,
-                  border: b.filled ? "none" : `2px solid ${b.color}`,
-                  background: b.filled ? b.color : "transparent",
-                  color: COLORS.cream,
-                  fontFamily: DISP_FONT,
-                  letterSpacing: 1,
-                  cursor: "pointer",
-                  lineHeight: 1.1,
-                }}
-              >
-                <div style={{ fontSize: b.filled ? 22 : 15 }}>{b.label}</div>
-                {b.sub && <div style={{ fontSize: 9, opacity: 0.8, marginTop: 3, letterSpacing: 1.5 }}>{b.sub}</div>}
-              </button>
-            ))}
-          </div>
+        <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+          {[
+            { key: "L", label: "◄ LEFT", sub: "MISS", color: COLORS.flag, flex: 1, onClick: () => onSubmit(false, "L") },
+            { key: "H", label: "HIT", sub: "", color: COLORS.fairway, flex: 1.3, filled: true, onClick: () => onSubmit(true) },
+            { key: "R", label: "RIGHT ►", sub: "MISS", color: COLORS.sand, flex: 1, onClick: () => onSubmit(false, "R") },
+          ].map((b) => (
+            <button
+              key={b.key}
+              onClick={b.onClick}
+              style={{
+                flex: b.flex,
+                padding: "14px 0",
+                borderRadius: 12,
+                border: b.filled ? "none" : `2px solid ${b.color}`,
+                background: b.filled ? b.color : "transparent",
+                color: COLORS.cream,
+                fontFamily: DISP_FONT,
+                letterSpacing: 1,
+                cursor: "pointer",
+                lineHeight: 1.1,
+              }}
+            >
+              <div style={{ fontSize: b.filled ? 22 : 15 }}>{b.label}</div>
+              {b.sub && <div style={{ fontSize: 9, opacity: 0.8, marginTop: 3, letterSpacing: 1.5 }}>{b.sub}</div>}
+            </button>
+          ))}
         </div>
       </Card>
 
-      <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
-        <StatBox
-          label="FAIRWAYS HIT"
-          value={hitPctSoFar !== null ? `${hitPctSoFar.toFixed(0)}%` : "—"}
-          valueColor={hitPctSoFar !== null ? ratingRagColor(hitPctSoFar / 20) : COLORS.cream}
-        />
-        <StatBox label="HIT / SO FAR" value={`${hitSoFar}/${shots.length}`} />
-      </div>
-      <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
-        <StatBox label="MISSED LEFT" value={shots.filter((s) => s.miss === "L").length} valueColor={COLORS.flag} />
-        <StatBox label="MISSED RIGHT" value={shots.filter((s) => s.miss === "R").length} valueColor={COLORS.sand} />
-      </div>
+      <CompactStatStrip
+        cells={[
+          { label: "FAIRWAYS", value: hitPctSoFar !== null ? `${hitPctSoFar.toFixed(0)}%` : "—", color: hitPctSoFar !== null ? ratingRagColor(hitPctSoFar / 20) : null },
+          { label: "HIT", value: `${hitSoFar}/${shots.length}` },
+          { label: "MISS L", value: shots.filter((s) => s.miss === "L").length, color: COLORS.flag },
+          { label: "MISS R", value: shots.filter((s) => s.miss === "R").length, color: COLORS.sand },
+        ]}
+      />
       {shots.length > 0 && (
-        <div style={{ marginTop: 10 }}>
+        <div style={{ marginTop: 8 }}>
           <TeeFairwayBar split={teeSplit(shots)} />
         </div>
       )}
 
       {shots.length > 0 && (
-        <div style={{ marginTop: 10 }}>
-          <SectionLabel>This session — tap a shot to amend</SectionLabel>
+        <div style={{ marginTop: 8 }}>
+          <LastShotsHeader count={shots.length} expanded={showAllShots} onToggle={() => setShowAllShots(!showAllShots)} />
           <div style={{ marginTop: 4 }}>
-            <TeeShotLog shots={shots} units={units} onEditShot={onStartEditShot} />
+            <TeeShotLog shots={shots} units={units} onEditShot={onStartEditShot} limit={showAllShots ? undefined : 3} />
           </div>
         </div>
       )}
@@ -12462,7 +12983,7 @@ function TeeAccuracyPracticeScreen({
   );
 }
 
-function TeeShotLog({ shots, units, onEditShot }) {
+function TeeShotLog({ shots, units, onEditShot, limit }) {
   return (
     <div
       style={{
@@ -12480,7 +13001,7 @@ function TeeShotLog({ shots, units, onEditShot }) {
       </div>
       <div style={{ maxHeight: 320, overflowY: "auto" }}>
         {/* Newest shot first — display order only; original index/number preserved (see ShotLog). */}
-        {shots.map((s, i) => i).reverse().map((i) => {
+        {shots.map((s, i) => i).reverse().slice(0, limit || shots.length).map((i) => {
           const s = shots[i];
           return (
             <div
@@ -12820,6 +13341,7 @@ function TeeAccuracySummaryScreen({ shots, fairwayWidth, onNewSession, storageEr
             : `Tee accuracy needed some work today at ${hitPct.toFixed(0)}% fairways hit. Back to the range to sort it out. @The_golfpracticeapp`
         }
         hashtags={["#golf", "#golfpractice", "#driver", "#golfswing", "#golftraining", "#ThePracticeApp"]}
+        visual={buildTeeShareVisual(shots, clubStats, hitPct)}
       />
 
       <button
@@ -14904,7 +15426,7 @@ function CompetePlayScreen({
             <div style={{ fontSize: 12, color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", letterSpacing: 2 }}>
               TARGET
             </div>
-            <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 56, lineHeight: 1, color: COLORS.flag }}>
+            <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 44, lineHeight: 1, color: COLORS.flag }}>
               {ydsToUnitRound(target, units)}
               <span style={{ fontSize: 20, marginLeft: 6, color: COLORS.creamDim }}>{unitLabel}</span>
             </div>
@@ -15250,6 +15772,509 @@ function CompeteSummaryScreen({
   );
 }
 
+// ===== THE 9-BALL GAME (Range) =====
+// Nine random shots per round — 3 off the tee, 3 irons, 3 wedges, shuffled. The player picks the
+// outcome of each: On target = 2, Playable = 1, Trouble = 0 (max 18). Self-contained on purpose:
+// it owns its own storage ("range:nineBallSessions", "range:nineBallActive") so it needs no state
+// threaded through GolfPracticeApp.
+const NINE_BALL_KEY = "range:nineBallSessions";
+const NINE_BALL_ACTIVE_KEY = "range:nineBallActive";
+const NINE_BALL_OUTCOMES = [
+  { pts: 2, label: "ON TARGET", sub: "Did what you asked of it", color: COLORS.fairwayLight },
+  { pts: 1, label: "PLAYABLE", sub: "Not perfect, still in play", color: COLORS.sand },
+  { pts: 0, label: "TROUBLE", sub: "Penalty, lost ball or no shot", color: COLORS.flag },
+];
+// Wedge shots aim at the green, so they use their own wording for the same 2 / 1 / 0 points.
+const NINE_BALL_WEDGE_OUTCOMES = [
+  { pts: 2, label: "CLOSE TO PIN", sub: "Right by the pin", color: COLORS.fairwayLight },
+  { pts: 1, label: "ON THE GREEN", sub: "Found the putting surface", color: COLORS.sand },
+  { pts: 0, label: "MISSED GREEN", sub: "Off the green, or no shot", color: COLORS.flag },
+];
+function nineBallOutcomesFor(shot) {
+  return shot && shot.type === "wedge" ? NINE_BALL_WEDGE_OUTCOMES : NINE_BALL_OUTCOMES;
+}
+const NINE_BALL_TEE_CLUBS = ["Driver", "Fairway wood", "Hybrid"];
+const NINE_BALL_TEE_GOALS = ["Fairway", "Fade it", "Straight", "Draw it"];
+const NINE_BALL_IRON_CLUBS = ["Long iron", "Mid iron"];
+const NINE_BALL_IRON_GOALS = ["Left flag", "Front flag", "Right flag", "Back flag"];
+const NINE_BALL_WEDGE_MIN_YDS = 50;
+const NINE_BALL_WEDGE_MAX_YDS = 120;
+const nbPick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+function generateNineBallShots() {
+  const shots = [];
+  for (let i = 0; i < 3; i++) shots.push({ type: "tee", club: nbPick(NINE_BALL_TEE_CLUBS), goal: nbPick(NINE_BALL_TEE_GOALS), score: null });
+  for (let i = 0; i < 3; i++) shots.push({ type: "iron", club: nbPick(NINE_BALL_IRON_CLUBS), goal: nbPick(NINE_BALL_IRON_GOALS), score: null });
+  const steps = (NINE_BALL_WEDGE_MAX_YDS - NINE_BALL_WEDGE_MIN_YDS) / 5;
+  for (let i = 0; i < 3; i++) {
+    shots.push({ type: "wedge", club: "Wedge", yds: NINE_BALL_WEDGE_MIN_YDS + 5 * Math.floor(Math.random() * (steps + 1)), score: null });
+  }
+  return shuffleArray(shots);
+}
+function nineBallGoalText(shot, units) {
+  if (shot.type === "wedge") return `${ydsToUnitRound(shot.yds, units)} ${longUnitLabel(units) === "m" ? "m" : "yds"}`;
+  return shot.goal;
+}
+function nineBallTotal(shots) {
+  return shots.reduce((a, s) => a + (s.score == null ? 0 : s.score), 0);
+}
+function nineBallPlayed(shots) {
+  return shots.filter((s) => s.score != null).length;
+}
+function nineBallVerdict(total) {
+  if (total >= 14) return "EXCELLENT";
+  if (total >= 10) return "SOLID";
+  return "ROOM TO GROW";
+}
+function nineBallScoreColor(pts) {
+  return pts === 2 ? COLORS.fairwayLight : pts === 1 ? COLORS.sand : COLORS.flag;
+}
+// Average points per shot (0-2) → RAG colour used by the analysis bars
+function nineBallAvgColor(avg) {
+  return avg >= 1.3 ? COLORS.fairwayLight : avg >= 0.9 ? COLORS.sand : COLORS.flag;
+}
+function nineBallWedgeBand(yds) {
+  return yds < 80 ? `${NINE_BALL_WEDGE_MIN_YDS}-79 yds` : `80-${NINE_BALL_WEDGE_MAX_YDS} yds`;
+}
+
+function NineBallOutcomeSheet({ title, subtitle, outcomes, current, onPick, onClear, onCancel }) {
+  return (
+    <div
+      onClick={onCancel}
+      style={{ position: "fixed", inset: 0, background: "rgba(20,20,18,0.7)", display: "flex", alignItems: "flex-end", justifyContent: "center", zIndex: 100 }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{ width: "100%", maxWidth: 430, background: COLORS.turf, borderRadius: "18px 18px 0 0", padding: "16px 16px 26px", borderTop: `1px solid ${COLORS.creamDim}22` }}
+      >
+        <div style={{ fontFamily: DISP_FONT, fontSize: 20, fontWeight: 700, color: COLORS.cream }}>{title}</div>
+        <div style={{ fontFamily: DISP_FONT, fontSize: 13, color: COLORS.creamDim, margin: "2px 0 14px" }}>{subtitle}</div>
+        {outcomes.map((o) => (
+          <button
+            key={o.pts}
+            onClick={() => onPick(o.pts)}
+            style={{
+              display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", padding: "14px 16px", marginBottom: 8,
+              borderRadius: 12, background: current === o.pts ? `${o.color}22` : "transparent", border: `2px solid ${o.color}`,
+              color: COLORS.cream, fontFamily: DISP_FONT, cursor: "pointer", textAlign: "left",
+            }}
+          >
+            <span>
+              <span style={{ fontSize: 16, fontWeight: 600 }}>{o.label.charAt(0) + o.label.slice(1).toLowerCase()}</span>
+              <span style={{ display: "block", fontSize: 11, color: COLORS.creamDim, marginTop: 2 }}>{o.sub}</span>
+            </span>
+            <span style={{ fontSize: 26, color: o.color }}>{o.pts}</span>
+          </button>
+        ))}
+        {onClear && current != null && (
+          <div onClick={onClear} style={{ textAlign: "center", fontFamily: DISP_FONT, fontSize: 11, color: COLORS.creamDim, textDecoration: "underline", marginTop: 6, cursor: "pointer" }}>
+            clear this shot
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function NineBallGrid({ shots, units, onTap }) {
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 7 }}>
+      {shots.map((s, i) => {
+        const done = s.score != null;
+        const c = done ? nineBallScoreColor(s.score) : null;
+        return (
+          <button
+            key={i}
+            onClick={() => onTap(i)}
+            style={{
+              position: "relative", display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 8, padding: "10px 9px 11px",
+              minHeight: 112, borderRadius: 14, overflow: "hidden", textAlign: "left", cursor: "pointer", color: COLORS.cream, fontFamily: DISP_FONT,
+              background: done ? `${c}22` : `${COLORS.turf}`, border: `1px solid ${done ? c : COLORS.creamDim + "33"}`,
+            }}
+          >
+            <div style={{ width: 26, height: 26, borderRadius: "50%", background: "#F2E9B8", color: "#5a4a10", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, opacity: done ? 0.15 : 1 }}>
+              {i + 1}
+            </div>
+            <div style={{ opacity: done ? 0.15 : 1 }}>
+              <div style={{ fontSize: 14, fontWeight: 700, lineHeight: 1.15 }}>{s.club}</div>
+              <div style={{ fontSize: 12, marginTop: 2, color: s.type === "wedge" ? COLORS.sand : COLORS.creamDim, fontWeight: s.type === "wedge" ? 700 : 400 }}>{nineBallGoalText(s, units)}</div>
+            </div>
+            {done && (
+              <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 54, fontWeight: 800, color: c, background: "rgba(28,28,26,0.35)", pointerEvents: "none" }}>
+                {s.score}
+                <span style={{ position: "absolute", left: 0, right: 0, textAlign: "center", bottom: 8, fontSize: 9, letterSpacing: 1.2, fontWeight: 400 }}>
+                  {nineBallOutcomesFor(s).find((o) => o.pts === s.score).label}
+                </span>
+              </div>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function NineBallScreen({ units }) {
+  const [shots, setShots] = useState(null); // null until active round is checked
+  const [openIdx, setOpenIdx] = useState(-1);
+  const [saved, setSaved] = useState(false);
+  const [storageError, setStorageError] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await window.storage.get(NINE_BALL_ACTIVE_KEY, false);
+        const parsed = res && res.value ? JSON.parse(res.value) : null;
+        if (Array.isArray(parsed) && parsed.length === 9) {
+          setShots(parsed);
+          return;
+        }
+      } catch (e) {
+        // fall through to a fresh round
+      }
+      setShots(generateNineBallShots());
+    })();
+  }, []);
+
+  async function persistActive(next) {
+    try {
+      if (next) await window.storage.set(NINE_BALL_ACTIVE_KEY, JSON.stringify(next), false);
+      else await window.storage.delete(NINE_BALL_ACTIVE_KEY, false);
+    } catch (e) {
+      // non-fatal: the round still works from local state
+    }
+  }
+  function update(next) {
+    setShots(next);
+    setSaved(false);
+    persistActive(next);
+  }
+  function setScore(idx, pts) {
+    update(shots.map((s, i) => (i === idx ? { ...s, score: pts } : s)));
+    setOpenIdx(-1);
+  }
+  function newRound() {
+    update(generateNineBallShots());
+  }
+  async function saveRound() {
+    const session = { id: uid(), date: new Date().toISOString(), shots, total: nineBallTotal(shots) };
+    try {
+      const res = await window.storage.get(NINE_BALL_KEY, false);
+      const prev = res && res.value ? JSON.parse(res.value) : [];
+      await window.storage.set(NINE_BALL_KEY, JSON.stringify([session, ...prev]), false);
+      setSaved(true);
+      setStorageError(false);
+      persistActive(null);
+    } catch (e) {
+      setStorageError(true);
+    }
+  }
+
+  if (!shots) return <div style={{ color: COLORS.creamDim, fontFamily: DISP_FONT }}>Loading…</div>;
+
+  const total = nineBallTotal(shots);
+  const played = nineBallPlayed(shots);
+  const finished = played === 9;
+  const counts = [2, 1, 0].map((p) => shots.filter((s) => s.score === p).length);
+
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", marginBottom: 10 }}>
+        <div>
+          <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, letterSpacing: 1.5 }}>THE RANGE</div>
+          <div style={{ fontFamily: DISP_FONT, fontSize: 24, fontWeight: 700, marginTop: 2 }}>The 9-ball game</div>
+        </div>
+        <div style={{ textAlign: "right" }}>
+          <div style={{ fontFamily: DISP_FONT, fontSize: 34, lineHeight: 1, color: COLORS.fairwayLight }}>
+            {total}
+            <span style={{ fontSize: 14, color: COLORS.creamDim }}> / 18</span>
+          </div>
+          <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, letterSpacing: 1.5, marginTop: 2 }}>{played} OF 9 PLAYED</div>
+        </div>
+      </div>
+
+      <NineBallGrid shots={shots} units={units} onTap={setOpenIdx} />
+
+      {finished && (
+        <Card style={{ textAlign: "center", marginTop: 10, padding: "16px 14px" }}>
+          <SectionLabel>ROUND COMPLETE</SectionLabel>
+          <div style={{ fontFamily: DISP_FONT, fontSize: 52, fontWeight: 800, color: COLORS.fairwayLight, lineHeight: 1.1, marginTop: 4 }}>{total} / 18</div>
+          <div style={{ fontFamily: DISP_FONT, fontSize: 11, color: COLORS.creamDim, letterSpacing: 1.5 }}>{nineBallVerdict(total)}</div>
+          <CompactStatStrip
+            cells={[
+              { label: "ON TARGET", value: counts[0], color: COLORS.fairwayLight },
+              { label: "PLAYABLE", value: counts[1], color: COLORS.sand },
+              { label: "TROUBLE", value: counts[2], color: COLORS.flag },
+            ]}
+          />
+          <button
+            onClick={saveRound}
+            disabled={saved}
+            style={{ width: "100%", marginTop: 12, padding: "13px 0", borderRadius: 10, border: "none", background: saved ? `${COLORS.fairway}66` : COLORS.fairway, color: COLORS.cream, fontFamily: DISP_FONT, fontSize: 15, letterSpacing: 1, cursor: saved ? "default" : "pointer" }}
+          >
+            {saved ? "ROUND SAVED ✓" : "SAVE ROUND"}
+          </button>
+          {storageError && <div style={{ fontFamily: DISP_FONT, fontSize: 11, color: COLORS.flag, marginTop: 8 }}>Couldn't save — try again.</div>}
+          <ShareResultButton
+            badge="9-BALL GAME"
+            hero={`${total}/18`}
+            heroLabel="THE 9-BALL GAME"
+            heroGood={total >= 9}
+            stats={[
+              ["ON TARGET", String(counts[0])],
+              ["PLAYABLE", String(counts[1])],
+              ["TROUBLE", String(counts[2])],
+            ]}
+            caption={`Scored ${total}/18 on the 9-ball game: 3 tee shots, 3 irons, 3 wedges, every one a different ask. @The_golfpracticeapp`}
+            hashtags={["#golf", "#golfpractice", "#9ballgame", "#golftraining", "#ThePracticeApp"]}
+            visual={{
+              kind: "nine",
+              total,
+              counts,
+              tiles: shots.map((sh) => ({
+                club: sh.club,
+                goal: nineBallGoalText(sh, units),
+                wedge: sh.type === "wedge",
+                score: sh.score,
+                label: sh.score == null ? "" : nineBallOutcomesFor(sh).find((o) => o.pts === sh.score).label,
+              })),
+            }}
+          />
+        </Card>
+      )}
+
+      <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+        <button onClick={newRound} style={{ flex: 1, padding: "12px 0", borderRadius: 11, border: `1px solid ${COLORS.creamDim}55`, background: "transparent", color: COLORS.creamDim, fontFamily: DISP_FONT, fontSize: 13, letterSpacing: 1, cursor: "pointer" }}>
+          NEW 9 SHOTS
+        </button>
+        <button onClick={() => update(shots.map((s) => ({ ...s, score: null })))} style={{ flex: 1, padding: "12px 0", borderRadius: 11, border: `1px solid ${COLORS.creamDim}55`, background: "transparent", color: COLORS.creamDim, fontFamily: DISP_FONT, fontSize: 13, letterSpacing: 1, cursor: "pointer" }}>
+          CLEAR SCORES
+        </button>
+      </div>
+      <div style={{ fontFamily: DISP_FONT, fontSize: 11, color: COLORS.creamDim, lineHeight: 1.5, marginTop: 10 }}>
+        Tap a shot to score it, tap again to change it. 2 pts on target · 1 pt playable · 0 trouble. Each round is 3 tee shots, 3 irons and 3 wedges.
+      </div>
+
+      {openIdx >= 0 && (
+        <NineBallOutcomeSheet
+          title={`${openIdx + 1}. ${shots[openIdx].club}`}
+          subtitle={`${nineBallGoalText(shots[openIdx], units)} — how did it finish?`}
+          outcomes={nineBallOutcomesFor(shots[openIdx])}
+          current={shots[openIdx].score}
+          onPick={(pts) => setScore(openIdx, pts)}
+          onClear={() => setScore(openIdx, null)}
+          onCancel={() => setOpenIdx(-1)}
+        />
+      )}
+    </div>
+  );
+}
+
+// ----- analysis -----
+function nineBallBreakdown(sessions, keyOf) {
+  const map = {};
+  sessions.forEach((s) =>
+    s.shots.forEach((sh) => {
+      if (sh.score == null) return;
+      const k = keyOf(sh);
+      if (!map[k]) map[k] = { label: k, total: 0, count: 0 };
+      map[k].total += sh.score;
+      map[k].count += 1;
+    })
+  );
+  return Object.values(map).map((r) => ({ ...r, avg: r.total / r.count }));
+}
+
+function NineBallBars({ rows }) {
+  return (
+    <div>
+      {rows.map((r) => (
+        <div key={r.label} style={{ padding: "7px 0" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", fontFamily: DISP_FONT, fontSize: 14, color: COLORS.cream }}>
+            <span>
+              {r.label} <span style={{ color: COLORS.creamDim, fontSize: 11 }}>{r.count} {r.count === 1 ? "shot" : "shots"}</span>
+            </span>
+            <span style={{ color: nineBallAvgColor(r.avg) }}>{r.avg.toFixed(2)}</span>
+          </div>
+          <div style={{ height: 8, borderRadius: 4, background: `${COLORS.creamDim}22`, overflow: "hidden", marginTop: 5 }}>
+            <div style={{ width: `${(r.avg / 2) * 100}%`, height: "100%", background: nineBallAvgColor(r.avg), borderRadius: 4 }} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function NineBallRoundModal({ session, units, onSave, onClose }) {
+  const [shots, setShots] = useState(session.shots);
+  const [openIdx, setOpenIdx] = useState(-1);
+  const total = nineBallTotal(shots);
+  return (
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(20,20,18,0.75)", zIndex: 90, overflowY: "auto", padding: "20px 14px" }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: 430, margin: "0 auto", background: COLORS.turfDark, border: `1px solid ${COLORS.creamDim}33`, borderRadius: 16, padding: 14 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+          <div>
+            <SectionLabel>{new Date(session.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }).toUpperCase()}</SectionLabel>
+            <div style={{ fontFamily: DISP_FONT, fontSize: 20, fontWeight: 700 }}>
+              {total} / 18 <span style={{ fontSize: 11, color: COLORS.creamDim, fontWeight: 400 }}>tap a shot to amend</span>
+            </div>
+          </div>
+        </div>
+        <NineBallGrid shots={shots} units={units} onTap={setOpenIdx} />
+        <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+          <button onClick={onClose} style={{ flex: 1, padding: "11px 0", borderRadius: 10, border: `1px solid ${COLORS.creamDim}55`, background: "transparent", color: COLORS.creamDim, fontFamily: DISP_FONT, fontSize: 13, cursor: "pointer" }}>
+            CANCEL
+          </button>
+          <button onClick={() => onSave(shots)} disabled={nineBallPlayed(shots) < 9} style={{ flex: 1, padding: "11px 0", borderRadius: 10, border: "none", background: nineBallPlayed(shots) < 9 ? `${COLORS.fairway}66` : COLORS.fairway, color: COLORS.cream, fontFamily: DISP_FONT, fontSize: 13, cursor: "pointer" }}>
+            SAVE
+          </button>
+        </div>
+      </div>
+      {openIdx >= 0 && (
+        <NineBallOutcomeSheet
+          title={`${openIdx + 1}. ${shots[openIdx].club}`}
+          subtitle={`${nineBallGoalText(shots[openIdx], units)} — how did it finish?`}
+          outcomes={nineBallOutcomesFor(shots[openIdx])}
+          current={shots[openIdx].score}
+          onPick={(pts) => {
+            setShots(shots.map((s, i) => (i === openIdx ? { ...s, score: pts } : s)));
+            setOpenIdx(-1);
+          }}
+          onCancel={() => setOpenIdx(-1)}
+        />
+      )}
+    </div>
+  );
+}
+
+function NineBallAnalysisBody({ units }) {
+  const [history, setHistory] = useState([]);
+  const [loaded, setLoaded] = useState(false);
+  const [timescale, setTimescale] = useState("all");
+  const [viewingId, setViewingId] = useState(null);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await window.storage.get(NINE_BALL_KEY, false);
+        if (res && res.value) setHistory(JSON.parse(res.value));
+      } catch (e) {
+        // leave empty
+      }
+      setLoaded(true);
+    })();
+  }, []);
+
+  async function persist(next) {
+    setHistory(next);
+    try {
+      await window.storage.set(NINE_BALL_KEY, JSON.stringify(next), false);
+    } catch (e) {
+      // non-fatal
+    }
+  }
+
+  if (!loaded) return <div style={{ color: COLORS.creamDim, fontFamily: DISP_FONT }}>Loading rounds…</div>;
+  const filtered = filterByTimescale(history, timescale);
+  if (filtered.length === 0) {
+    return (
+      <div>
+        <TimescalePicker value={timescale} onChange={setTimescale} />
+        <div style={{ color: COLORS.creamDim, fontFamily: DISP_FONT, fontSize: 13, marginTop: 10 }}>No 9-ball rounds in this window yet. Play a round to see your analysis here.</div>
+      </div>
+    );
+  }
+
+  const totals = filtered.map((s) => s.total);
+  const avgScore = totals.reduce((a, b) => a + b, 0) / totals.length;
+  const allShots = filtered.flatMap((s) => s.shots.filter((sh) => sh.score != null));
+  const onTargetPct = Math.round((allShots.filter((sh) => sh.score === 2).length / allShots.length) * 100);
+  const byType = nineBallBreakdown(filtered, (sh) => (sh.type === "tee" ? "Tee shots" : sh.type === "iron" ? "Irons" : "Wedges"));
+  const byClub = nineBallBreakdown(filtered, (sh) => sh.club).filter((r) => r.label !== "Wedge");
+  const byGoal = [
+    ...nineBallBreakdown(filtered.map((s) => ({ ...s, shots: s.shots.filter((sh) => sh.type === "tee") })), (sh) => sh.goal),
+    ...nineBallBreakdown(filtered.map((s) => ({ ...s, shots: s.shots.filter((sh) => sh.type === "iron") })), (sh) => sh.goal),
+    ...nineBallBreakdown(filtered.map((s) => ({ ...s, shots: s.shots.filter((sh) => sh.type === "wedge") })), (sh) => nineBallWedgeBand(sh.yds)),
+  ].sort((a, b) => b.avg - a.avg);
+  const trend = [...filtered].reverse().map((s) => ({
+    dateLabel: new Date(s.date).toLocaleDateString(undefined, { day: "numeric", month: "short" }),
+    total: s.total,
+  }));
+  const viewing = viewingId ? history.find((s) => s.id === viewingId) : null;
+
+  return (
+    <div>
+      <TimescalePicker value={timescale} onChange={setTimescale} />
+      <Card style={{ marginBottom: 12 }}>
+        <SectionLabel>OVERVIEW</SectionLabel>
+        <CompactStatStrip
+          cells={[
+            { label: "ROUNDS", value: filtered.length },
+            { label: "AVG SCORE", value: avgScore.toFixed(1), color: nineBallAvgColor(avgScore / 9) },
+            { label: "BEST", value: Math.max(...totals), color: COLORS.fairwayLight },
+            { label: "ON TARGET", value: `${onTargetPct}%` },
+          ]}
+        />
+      </Card>
+      <Card style={{ marginBottom: 12 }}>
+        <SectionLabel>BY SHOT TYPE — AVG PTS PER SHOT (MAX 2)</SectionLabel>
+        <NineBallBars rows={byType} />
+      </Card>
+      <Card style={{ marginBottom: 12 }}>
+        <SectionLabel>BY TEE CLUB</SectionLabel>
+        <NineBallBars rows={byClub.filter((r) => NINE_BALL_TEE_CLUBS.includes(r.label))} />
+        <div style={{ marginTop: 10 }}>
+          <SectionLabel>BY IRON</SectionLabel>
+          <NineBallBars rows={byClub.filter((r) => NINE_BALL_IRON_CLUBS.includes(r.label))} />
+        </div>
+      </Card>
+      <Card style={{ marginBottom: 12 }}>
+        <SectionLabel>BY SHOT GOAL, BEST TO WORST</SectionLabel>
+        <NineBallBars rows={byGoal} />
+        <div style={{ fontFamily: DISP_FONT, fontSize: 11, color: COLORS.creamDim, marginTop: 6, lineHeight: 1.5 }}>
+          Shows whether it's the shape you ask for (fade/draw) or the target (left/right flag) that costs you.
+        </div>
+      </Card>
+      <Card style={{ marginBottom: 12 }}>
+        <SectionLabel>SCORE OVER TIME (OUT OF 18)</SectionLabel>
+        <div style={{ height: 190, marginTop: 10 }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={trend} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+              <CartesianGrid stroke={`${COLORS.creamDim}22`} vertical={false} />
+              <XAxis dataKey="dateLabel" tick={{ fill: COLORS.creamDim, fontSize: 10, fontFamily: DISP_FONT }} axisLine={{ stroke: `${COLORS.creamDim}33` }} tickLine={false} />
+              <YAxis domain={[0, 18]} tick={{ fill: COLORS.creamDim, fontSize: 10, fontFamily: DISP_FONT }} axisLine={{ stroke: `${COLORS.creamDim}33` }} tickLine={false} />
+              <Tooltip content={<ChartTooltip suffix=" pts" />} />
+              <Line type="monotone" dataKey="total" stroke={COLORS.fairwayLight} strokeWidth={2} dot={{ fill: COLORS.fairwayLight, r: 3 }} activeDot={{ r: 5 }} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </Card>
+      <SectionLabel>ALL ROUNDS — TAP TO VIEW / AMEND</SectionLabel>
+      <div style={{ marginTop: 8 }}>
+        {filtered.map((s) => (
+          <SwipeToDelete key={s.id} onDelete={() => persist(history.filter((h) => h.id !== s.id))} style={{ marginBottom: 8 }}>
+            <Card onClick={() => setViewingId(s.id)} style={{ marginBottom: 8, cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ fontFamily: DISP_FONT, fontSize: 14 }}>{new Date(s.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}</div>
+              <div style={{ fontFamily: DISP_FONT, fontSize: 20, color: nineBallAvgColor(s.total / 9), marginRight: 18 }}>{s.total} / 18</div>
+            </Card>
+          </SwipeToDelete>
+        ))}
+      </div>
+      {viewing && (
+        <NineBallRoundModal
+          session={viewing}
+          units={units}
+          onClose={() => setViewingId(null)}
+          onSave={(shots) => {
+            persist(history.map((h) => (h.id === viewing.id ? { ...h, shots, total: nineBallTotal(shots) } : h)));
+            setViewingId(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 function RangeChooseScreen({ onNavigate }) {
   const options = [
     {
@@ -15265,6 +16290,13 @@ function RangeChooseScreen({ onNavigate }) {
       subtitle: "Fairways found off the tee, by club",
       screen: "teeaccuracy",
       Icon: TeeAccuracyIcon,
+    },
+    {
+      key: "nineball",
+      label: "THE 9-BALL GAME",
+      subtitle: "Nine random shots — score each 2, 1 or 0",
+      screen: "nineBall",
+      Icon: NineBallIcon,
     },
   ];
   return (
@@ -16554,7 +17586,7 @@ function ShortGameCompetePlayScreen({
             <div style={{ fontSize: 12, color: COLORS.sand, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", letterSpacing: 2 }}>
               {LIE_LABELS[currentShot.lie]}
             </div>
-            <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 56, lineHeight: 1, color: COLORS.flag, marginTop: 2 }}>
+            <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 44, lineHeight: 1, color: COLORS.flag, marginTop: 2 }}>
               {ydsToUnitRound(currentShot.target, units)}
               <span style={{ fontSize: 20, marginLeft: 6, color: COLORS.creamDim }}>{yLabel}</span>
             </div>
@@ -17109,7 +18141,7 @@ function PuttingCompetePlayScreen({
             <div style={{ fontSize: 12, color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", letterSpacing: 2 }}>
               DISTANCE
             </div>
-            <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 56, lineHeight: 1, color: COLORS.flag }}>
+            <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 44, lineHeight: 1, color: COLORS.flag }}>
               {ftToUnitRound(target, units)}
               <span style={{ fontSize: 20, marginLeft: 6, color: COLORS.creamDim }}>{unitLabel}</span>
             </div>
@@ -17366,7 +18398,7 @@ function PuttingCompeteSummaryScreen({
 
 // ===== Putting section screens =====
 
-function ShortGameLog({ shots, units, onEditShot }) {
+function ShortGameLog({ shots, units, onEditShot, limit }) {
   const yLabel = longUnitLabel(units);
   const shortLabel = shortUnitLabel(units);
   return (
@@ -17389,7 +18421,7 @@ function ShortGameLog({ shots, units, onEditShot }) {
       </div>
       <div style={{ maxHeight: 320, overflowY: "auto" }}>
         {/* Newest shot first — display order only; original index/number preserved (see ShotLog). */}
-        {shots.map((s, i) => i).reverse().map((i) => {
+        {shots.map((s, i) => i).reverse().slice(0, limit || shots.length).map((i) => {
           const s = shots[i];
           const sg = sgForShortGameShot(s.lie, s.target, s.resultFt);
           // Par/Birdie/Eagle score, computed live from the currently active baseline's bands —
@@ -17657,57 +18689,40 @@ function ShortGamePracticeScreen({
   const yLabel = longUnitLabel(units);
   const shortLabel = shortUnitLabel(units);
   const [showScoreInfo, setShowScoreInfo] = useState(false);
+  const [showAllShots, setShowAllShots] = useState(false);
+  const SYS = "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+  const lastShot = shots[shots.length - 1];
+  const roundScore = shots.reduce((a, sh) => a + scoreForShortGameShot(sh.lie, sh.target, sh.resultFt), 0);
+  const linkStyle = { fontFamily: SYS, fontSize: 10, color: COLORS.creamDim, cursor: "pointer", textDecoration: "underline", textUnderlineOffset: 3 };
 
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 5 }}>
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim }}>
+        <div style={{ fontFamily: SYS, fontSize: 11, color: COLORS.creamDim }}>
           SHOT {shotNum} OF {shotCount}
         </div>
-        <div
-          onClick={onExit}
-          style={{
-            fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-            fontSize: 10,
-            color: COLORS.creamDim,
-            cursor: "pointer",
-            textDecoration: "underline",
-            textUnderlineOffset: 3,
-          }}
-        >
+        <div onClick={onExit} style={linkStyle}>
           SAVE &amp; EXIT
         </div>
       </div>
 
-      <Card>
-        <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: 12, color: COLORS.sand, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", letterSpacing: 2 }}>
-            {LIE_LABELS[currentShot.lie]}
+      <Card style={{ padding: "12px 14px" }}>
+        {/* Compact target row: lie + reroll left, distance right */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+          <div>
+            <div style={{ fontSize: 12, color: COLORS.sand, fontFamily: SYS, letterSpacing: 2 }}>{LIE_LABELS[currentShot.lie]}</div>
+            <div onClick={onReroll} style={{ ...linkStyle, marginTop: 6, display: "inline-block" }}>
+              DIFFERENT SHOT
+            </div>
           </div>
-          <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 56, lineHeight: 1, color: COLORS.flag, marginTop: 2 }}>
+          <div style={{ fontFamily: SYS, fontSize: 44, lineHeight: 1, color: COLORS.flag }}>
             {ydsToUnitRound(currentShot.target, units)}
-            <span style={{ fontSize: 20, marginLeft: 6, color: COLORS.creamDim }}>{yLabel}</span>
+            <span style={{ fontSize: 16, marginLeft: 5, color: COLORS.creamDim }}>{yLabel}</span>
           </div>
         </div>
 
-        <div
-          onClick={onReroll}
-          style={{
-            textAlign: "center",
-            marginTop: 8,
-            color: COLORS.creamDim,
-            fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-            fontSize: 10,
-            cursor: "pointer",
-            textDecoration: "underline",
-            textUnderlineOffset: 3,
-          }}
-        >
-          DIFFERENT SHOT
-        </div>
-
-        <div style={{ marginTop: 14 }}>
-          <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", marginBottom: 5 }}>
+        <div style={{ marginTop: 12 }}>
+          <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: SYS, marginBottom: 5 }}>
             RESULT — {shortLabel.toUpperCase()} FROM HOLE
           </div>
           <div style={{ display: "flex", gap: 8 }}>
@@ -17720,22 +18735,20 @@ function ShortGamePracticeScreen({
               placeholder="0"
               style={{
                 flex: 1,
+                minWidth: 0,
                 background: COLORS.turfDark,
                 border: `1px solid ${COLORS.creamDim}33`,
                 borderRadius: 8,
                 color: COLORS.cream,
-                fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+                fontFamily: SYS,
                 fontSize: 24,
                 padding: "7px 12px",
                 boxSizing: "border-box",
               }}
             />
             <button
-              // Deliberately wrapped, not `onClick={onSubmit}` directly: onSubmit takes an
-              // optional overrideFt (used by "Holed it" below to pass 0), and React's onClick
-              // otherwise passes the click SyntheticEvent as that first argument — which then
-              // fails submitShortGameShot's isNaN(overrideFt) check and silently no-ops. This is
-              // why the button looked clickable but never actually logged a shot.
+              // Wrapped on purpose: onSubmit takes an optional overrideFt ("Holed it" passes 0) and a bare
+              // onClick={onSubmit} would pass the click event as that argument and silently no-op.
               onClick={() => onSubmit()}
               disabled={resultInput === ""}
               style={{
@@ -17744,7 +18757,7 @@ function ShortGamePracticeScreen({
                 border: "none",
                 background: resultInput === "" ? `${COLORS.fairway}66` : COLORS.fairway,
                 color: COLORS.cream,
-                fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+                fontFamily: SYS,
                 fontSize: 16,
                 letterSpacing: 1,
                 cursor: resultInput === "" ? "not-allowed" : "pointer",
@@ -17753,76 +18766,35 @@ function ShortGamePracticeScreen({
               LOG
             </button>
           </div>
-          <div
-            onClick={() => onSubmit(0)}
-            style={{
-              textAlign: "center",
-              marginTop: 10,
-              fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-              fontSize: 10,
-              color: COLORS.creamDim,
-              cursor: "pointer",
-              textDecoration: "underline",
-              textUnderlineOffset: 3,
-            }}
-          >
+          <div onClick={() => onSubmit(0)} style={{ ...linkStyle, textAlign: "center", marginTop: 8 }}>
             Holed it
           </div>
         </div>
       </Card>
 
-      <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
-        <StatBox
-          label="AVG SG / SHOT"
-          value={liveAvgSG !== null ? formatSG(liveAvgSG) : "—"}
-          valueColor={liveAvgSG !== null ? sgRagColor(liveAvgSG) : COLORS.cream}
-        />
-        <StatBox
-          label={`AVG ${shortLabel.toUpperCase()}`}
-          value={liveAvgFt !== null ? `${fmt1(ftToUnit(liveAvgFt, units))}${shortLabel}` : "—"}
-        />
-      </div>
-
-      <div style={{ display: "flex", alignItems: "center", marginTop: 10 }}>
-        <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", letterSpacing: 1 }}>
-          PAR SCORING
-        </div>
-        <InlineInfoButton onClick={() => setShowScoreInfo(true)} />
-      </div>
-      <div style={{ display: "flex", gap: 10, marginTop: 6 }}>
-        <StatBox
-          label="PREVIOUS SHOT"
-          value={
-            shots.length
-              ? labelForShortGameShot(shots[shots.length - 1].lie, shots[shots.length - 1].target, shots[shots.length - 1].resultFt)
-              : "—"
-          }
-          valueColor={
-            shots.length
-              ? toParColor(scoreForShortGameShot(shots[shots.length - 1].lie, shots[shots.length - 1].target, shots[shots.length - 1].resultFt))
-              : COLORS.cream
-          }
-        />
-        <StatBox
-          label="ROUND TO PAR"
-          value={
-            shots.length
-              ? formatToPar(shots.reduce((a, s) => a + scoreForShortGameShot(s.lie, s.target, s.resultFt), 0))
-              : "E"
-          }
-          valueColor={
-            shots.length
-              ? toParColor(shots.reduce((a, s) => a + scoreForShortGameShot(s.lie, s.target, s.resultFt), 0))
-              : COLORS.cream
-          }
-        />
-      </div>
+      <CompactStatStrip
+        cells={[
+          { label: "AVG SG", value: liveAvgSG !== null ? formatSG(liveAvgSG) : "—", color: liveAvgSG !== null ? sgRagColor(liveAvgSG) : null },
+          { label: `AVG ${shortLabel.toUpperCase()}`, value: liveAvgFt !== null ? `${fmt1(ftToUnit(liveAvgFt, units))}${shortLabel}` : "—" },
+          {
+            label: "LAST",
+            value: lastShot ? labelForShortGameShot(lastShot.lie, lastShot.target, lastShot.resultFt) : "—",
+            color: lastShot ? toParColor(scoreForShortGameShot(lastShot.lie, lastShot.target, lastShot.resultFt)) : null,
+          },
+          {
+            label: "TO PAR",
+            value: shots.length ? formatToPar(roundScore) : "E",
+            color: shots.length ? toParColor(roundScore) : null,
+            extra: <InlineInfoButton onClick={() => setShowScoreInfo(true)} />,
+          },
+        ]}
+      />
 
       {shots.length > 0 && (
-        <div style={{ marginTop: 10 }}>
-          <SectionLabel>This session — tap a shot to amend</SectionLabel>
+        <div style={{ marginTop: 8 }}>
+          <LastShotsHeader count={shots.length} expanded={showAllShots} onToggle={() => setShowAllShots(!showAllShots)} />
           <div style={{ marginTop: 4 }}>
-            <ShortGameLog shots={shots} units={units} onEditShot={onStartEditShot} />
+            <ShortGameLog shots={shots} units={units} onEditShot={onStartEditShot} limit={showAllShots ? undefined : 3} />
           </div>
         </div>
       )}
@@ -18880,8 +19852,8 @@ function PuttingClockPlayScreen({ putts, pendingIndex, onOpenPutt, onRecordResul
         </div>
       </div>
 
-      <Card>
-        <svg viewBox={`0 0 ${CENTER * 2} ${CENTER * 2}`} style={{ width: "100%", height: "auto", display: "block" }}>
+      <Card style={{ padding: "10px 12px" }}>
+        <svg viewBox={`0 0 ${CENTER * 2} ${CENTER * 2}`} style={{ width: "100%", maxWidth: 330, height: "auto", display: "block", margin: "0 auto" }}>
           <circle cx={CENTER} cy={CENTER} r={R_MAX + 18} fill="none" stroke={`${COLORS.creamDim}22`} strokeDasharray="4 7" />
           {putts.map((p, i) => {
             const { x, y } = pointFor(p.targetFt, p.angleDeg);
@@ -18923,14 +19895,12 @@ function PuttingClockPlayScreen({ putts, pendingIndex, onOpenPutt, onRecordResul
         </svg>
       </Card>
 
-      <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
-        <StatBox
-          label="MADE"
-          value={`${madeCount}/${answeredCount}`}
-          valueColor={answeredCount > 0 && madeCount === answeredCount ? COLORS.fairwayLight : COLORS.cream}
-        />
-        <StatBox label="REMAINING" value={8 - answeredCount} />
-      </div>
+      <CompactStatStrip
+        cells={[
+          { label: "MADE", value: `${madeCount}/${answeredCount}`, color: answeredCount > 0 && madeCount === answeredCount ? COLORS.fairwayLight : null },
+          { label: "REMAINING", value: 8 - answeredCount },
+        ]}
+      />
 
       {pending && (
         <div
@@ -19206,7 +20176,7 @@ function PuttingStartLinePlayScreen({ madeInput, setMadeInput, onSubmit, onExit 
           </div>
         </div>
 
-        <div style={{ marginTop: 18 }}>
+        <div style={{ marginTop: 12 }}>
           <div
             style={{
               fontSize: 10,
@@ -19234,8 +20204,8 @@ function PuttingStartLinePlayScreen({ madeInput, setMadeInput, onSubmit, onExit 
               borderRadius: 10,
               color: COLORS.cream,
               fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-              fontSize: 48,
-              padding: "10px 12px",
+              fontSize: 40,
+              padding: "6px 12px",
               boxSizing: "border-box",
             }}
           />
@@ -19257,8 +20227,8 @@ function PuttingStartLinePlayScreen({ madeInput, setMadeInput, onSubmit, onExit 
           disabled={!valid}
           style={{
             width: "100%",
-            marginTop: 16,
-            padding: "13px 0",
+            marginTop: 12,
+            padding: "12px 0",
             borderRadius: 12,
             border: "none",
             background: !valid ? `${COLORS.fairway}66` : COLORS.flag,
@@ -19525,18 +20495,18 @@ function PuttingPacePlayScreen({ putts, currentIndex, onRecordPoints, onExit, un
         </div>
       </div>
 
-      <Card>
-        <div style={{ textAlign: "center" }}>
+      <Card style={{ padding: "12px 14px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <div style={{ fontSize: 12, color: COLORS.sand, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", letterSpacing: 2 }}>
             PUTT FROM
           </div>
-          <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 56, lineHeight: 1, color: COLORS.cream, marginTop: 2 }}>
+          <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 44, lineHeight: 1, color: COLORS.cream }}>
             {ftToUnitRound(current.targetFt, units)}
-            <span style={{ fontSize: 20, marginLeft: 6, color: COLORS.creamDim }}>{unitLabel}</span>
+            <span style={{ fontSize: 16, marginLeft: 5, color: COLORS.creamDim }}>{unitLabel}</span>
           </div>
         </div>
 
-        <div style={{ marginTop: 18 }}>
+        <div style={{ marginTop: 12 }}>
           <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", marginBottom: 8, textAlign: "center" }}>
             HOW CLOSE DID IT FINISH?
           </div>
@@ -19546,7 +20516,7 @@ function PuttingPacePlayScreen({ putts, currentIndex, onRecordPoints, onExit, un
                 key={o.points}
                 onClick={() => onRecordPoints(o.points)}
                 style={{
-                  padding: "16px 4px",
+                  padding: "13px 4px",
                   borderRadius: 10,
                   border: `2px solid ${pacePointColor(o.points)}`,
                   background: "transparent",
@@ -19772,7 +20742,7 @@ function PuttingPaceSummaryScreen({ session, onPlayAgain, onExit, storageError, 
   );
 }
 
-function PuttLog({ putts, units, onEditShot }) {
+function PuttLog({ putts, units, onEditShot, limit }) {
   const unitLabel = shortUnitLabel(units);
   return (
     <div
@@ -19792,7 +20762,7 @@ function PuttLog({ putts, units, onEditShot }) {
       </div>
       <div style={{ maxHeight: 320, overflowY: "auto" }}>
         {/* Newest putt first — display order only; original index/number preserved (see ShotLog). */}
-        {putts.map((p, i) => i).reverse().map((i) => {
+        {putts.map((p, i) => i).reverse().slice(0, limit || putts.length).map((i) => {
           const p = putts[i];
           const sg = sgForPutt(p.targetFt, p.strokes);
           return (
@@ -19850,6 +20820,7 @@ function PuttingPracticeScreen({
   // When break-tracking is on, require a break to be picked before the putt can be logged — keeps
   // every putt in a break-tracked session actually tagged, rather than silently skippable.
   const canSubmitPutt = !includeBreak || currentBreak != null;
+  const [showAllPutts, setShowAllPutts] = useState(false);
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 5 }}>
@@ -19871,28 +20842,26 @@ function PuttingPracticeScreen({
         </div>
       </div>
 
-      <Card>
-        <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: 12, color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", letterSpacing: 2 }}>
-            DISTANCE
+      <Card style={{ padding: "12px 14px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div>
+            <div style={{ fontSize: 12, color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", letterSpacing: 2 }}>
+              DISTANCE
+            </div>
+            <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: DISP_FONT, marginTop: 3 }}>
+              range {ftToUnitRound(puttMinFt, units)}–{ftToUnitRound(puttMaxFt, units)}
+              {unitLabel}
+            </div>
           </div>
-          <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 56, lineHeight: 1, color: COLORS.flag }}>
+          <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 44, lineHeight: 1, color: COLORS.flag }}>
             {ftToUnitRound(currentTarget, units)}
-            <span style={{ fontSize: 20, marginLeft: 6, color: COLORS.creamDim }}>{unitLabel}</span>
+            <span style={{ fontSize: 16, marginLeft: 5, color: COLORS.creamDim }}>{unitLabel}</span>
           </div>
         </div>
 
-        <DistanceGauge
-          min={ftToUnitRound(puttMinFt, units)}
-          max={ftToUnitRound(puttMaxFt, units)}
-          target={ftToUnitRound(currentTarget, units)}
-          actual={null}
-          unit={unitLabel}
-        />
-
         {includeBreak && (
-          <div style={{ marginTop: 14 }}>
-            <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", marginBottom: 6 }}>
+          <div style={{ marginTop: 10 }}>
+            <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", marginBottom: 5 }}>
               BREAK
             </div>
             <div style={{ display: "flex", gap: 6 }}>
@@ -19902,7 +20871,7 @@ function PuttingPracticeScreen({
                   onClick={() => onSetCurrentBreak(o.key)}
                   style={{
                     flex: 1,
-                    padding: "10px 2px",
+                    padding: "8px 2px",
                     borderRadius: 10,
                     border: currentBreak === o.key ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
                     background: currentBreak === o.key ? COLORS.fairway : "transparent",
@@ -19920,8 +20889,8 @@ function PuttingPracticeScreen({
           </div>
         )}
 
-        <div style={{ marginTop: 14 }}>
-          <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", marginBottom: 6 }}>
+        <div style={{ marginTop: 10 }}>
+          <div style={{ fontSize: 10, color: COLORS.creamDim, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", marginBottom: 5 }}>
             PUTTS TAKEN
           </div>
           <div style={{ display: "flex", gap: 8 }}>
@@ -19955,20 +20924,25 @@ function PuttingPracticeScreen({
         </div>
       </Card>
 
-      <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
-        <StatBox
-          label="AVG SG / PUTT"
-          value={putts.length ? formatSG(avg(putts.map((p) => sgForPutt(p.targetFt, p.strokes)))) : "—"}
-          valueColor={putts.length ? sgRagColor(avg(putts.map((p) => sgForPutt(p.targetFt, p.strokes)))) : COLORS.cream}
-        />
-        <StatBox label="AVG PUTTS" value={runningAvg.toFixed(2)} />
-      </div>
+      {(() => {
+        const sgA = putts.length ? avg(putts.map((p) => sgForPutt(p.targetFt, p.strokes))) : null;
+        const last = putts[putts.length - 1];
+        return (
+          <CompactStatStrip
+            cells={[
+              { label: "AVG SG", value: sgA !== null ? formatSG(sgA) : "—", color: sgA !== null ? sgRagColor(sgA) : null },
+              { label: "AVG PUTTS", value: runningAvg.toFixed(2) },
+              { label: "LAST", value: last ? `${last.strokes} putt${last.strokes === 1 ? "" : "s"}` : "—", color: last ? ragColor(ragStatusForPutts(last.strokes)) : null },
+            ]}
+          />
+        );
+      })()}
 
       {putts.length > 0 && (
-        <div style={{ marginTop: 10 }}>
-          <SectionLabel>This session — tap a shot to amend</SectionLabel>
+        <div style={{ marginTop: 8 }}>
+          <LastShotsHeader count={putts.length} expanded={showAllPutts} onToggle={() => setShowAllPutts(!showAllPutts)} noun="putts" />
           <div style={{ marginTop: 4 }}>
-            <PuttLog putts={putts} units={units} onEditShot={onStartEditShot} />
+            <PuttLog putts={putts} units={units} onEditShot={onStartEditShot} limit={showAllPutts ? undefined : 3} />
           </div>
         </div>
       )}
