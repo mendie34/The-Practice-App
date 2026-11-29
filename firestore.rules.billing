@@ -1,0 +1,64 @@
+// ===== Billing additions for firestore.rules (NOT yet published) =====
+// Merge these into the live rules in the Firebase console (Firestore Database > Rules), inside
+// `match /databases/{database}/documents { ... }`. They are safe to publish BEFORE launch: write
+// enforcement stays off until a document config/billing with enforceWrites = true exists.
+
+    // Helper functions (put next to the other rules)
+    function billingEnforced() {
+      return exists(/databases/$(database)/documents/config/billing) &&
+        get(/databases/$(database)/documents/config/billing).data.enforceWrites == true;
+    }
+    function hasPaidAccess(uid) {
+      return exists(/databases/$(database)/documents/subscriptions/$(uid)) &&
+        get(/databases/$(database)/documents/subscriptions/$(uid)).data.status in ['trialing', 'active', 'past_due'];
+    }
+    function hasFreeAccess() {
+      return request.auth.token.email_verified == true &&
+        exists(/databases/$(database)/documents/freeAccess/$(request.auth.token.email.lower()));
+    }
+    function mayWrite(uid) {
+      return !billingEnforced() || hasPaidAccess(uid) || hasFreeAccess();
+    }
+
+    // Replace the existing users/{uid} block with this. Reads are unchanged (the live rules also
+    // let signed-in players read other users for friend search: KEEP whatever the live rules do
+    // for `read` on users/{uid}, only the write lines change).
+    match /users/{uid} {
+      // allow read: <keep the live rule>
+      allow create, update: if request.auth != null && request.auth.uid == uid;   // profile doc: always writable
+      allow delete: if request.auth != null && request.auth.uid == uid;
+
+      match /appData/{key} {
+        allow read: if request.auth != null && request.auth.uid == uid;
+        // Lapsed accounts stay readable (and exportable) but cannot save new data.
+        allow write: if request.auth != null && request.auth.uid == uid && (mayWrite(uid) || key == "settings:preferences");
+      }
+    }
+
+    // Written ONLY by the billing Worker (service account bypasses rules). Players can read their own.
+    match /subscriptions/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // Referral ledger. Written only by the billing Worker. A coach can read the fees naming them
+    // (status pending / payable / paid / void); the player can read their own record.
+    match /referrals/{playerId} {
+      allow read: if request.auth != null &&
+        (request.auth.uid == playerId || request.auth.uid == resource.data.coachId);
+      allow write: if false;
+    }
+
+    // Free-for-life allowlist. Document id = the person's email in lower case. You add these in
+    // the Firebase console. A signed-in person can only read the document for their own VERIFIED email.
+    match /freeAccess/{email} {
+      allow get: if request.auth != null && request.auth.token.email_verified == true &&
+        request.auth.token.email.lower() == email;
+      allow list, write: if false;
+    }
+
+    // Kill switch / launch switch. Create the document config/billing with enforceWrites = true
+    // when you are ready for non-paying accounts to become read-only.
+    match /config/{doc} {
+      allow read, write: if false;
+    }

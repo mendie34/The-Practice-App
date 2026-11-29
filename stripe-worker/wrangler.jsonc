@@ -1,0 +1,25 @@
+{
+  // Billing backend for The Practice App: Stripe Checkout, Customer Portal, webhook, referral ledger.
+  // Separate from the player app Worker (which is static assets only and cannot hold secrets).
+  "name": "the-practice-app-billing",
+  "main": "src/index.js",
+  "compatibility_date": "2025-01-01",
+  "workers_dev": true,
+  // Daily at 06:00 UTC: turns referral fees that have reached their payable date into "payable".
+  "triggers": { "crons": ["0 6 * * *"] },
+  "vars": {
+    "FIREBASE_PROJECT_ID": "the-practice-app-52ce6",
+    "APP_ORIGIN": "https://app.thepracticeapp.co.uk",
+    // Extra origins allowed to call this Worker (comma separated).
+    "ALLOWED_ORIGINS": "https://app.thepracticeapp.co.uk,https://the-practice-app.mendie34.workers.dev,http://localhost:5173",
+    "PRICE_MONTHLY": "practice_monthly",
+    "PRICE_YEARLY": "practice_yearly",
+    "PRICE_YEARLY_COACH": "practice_yearly_coach",
+    "TRIAL_DAYS": "30"
+  }
+  // Secrets (set in the Cloudflare dashboard, never in this file):
+  //   STRIPE_SECRET_KEY          restricted key (see README)
+  //   STRIPE_WEBHOOK_SECRET      whsec_... from the Stripe webhook endpoint
+  //   FIREBASE_SERVICE_ACCOUNT   the whole service-account JSON
+  //   ADMIN_KEY                  optional, long random string, enables /admin/* referral payout endpoints
+}

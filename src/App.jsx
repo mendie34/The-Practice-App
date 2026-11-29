@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useContext } from "react";
+import { BillingContext, PLAN_INFO, formatDate } from "./billing.js";
 import {
   LineChart,
   Line,
@@ -8466,6 +8467,71 @@ function SettingsLine({ left, right, onClick }) {
   );
 }
 
+// ===== Settings: Subscription card. Renders nothing unless billing is switched on (see billing.js). =====
+export function SubscriptionSettingsGroup({ groupStyle, linkStyle }) {
+  const { enabled, access, openPortal } = useContext(BillingContext);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  if (!enabled || !access || access.status === "loading") return null;
+  const sub = access.sub || {};
+  const plan = PLAN_INFO[sub.plan];
+  let status = "";
+  let detail = null;
+  if (access.status === "free") {
+    status = "Free access";
+    detail = "Your account has free access. Thank you for being part of it.";
+  } else if (access.status === "paid") {
+    if (sub.status === "trialing") {
+      status = "Free trial";
+      detail = sub.trialEnd
+        ? `Your trial ends on ${formatDate(sub.trialEnd)}. ${plan ? `Then ${plan.price} a ${plan.per}` : "Then your plan starts"}. Cancel before then and you pay nothing.`
+        : null;
+    } else if (sub.status === "past_due") {
+      status = "Payment needed";
+      detail = "Your last payment didn't go through. Update your card in Manage subscription to keep access.";
+    } else {
+      status = plan ? `${plan.label} · ${plan.price}` : "Active";
+      detail = sub.cancelAtPeriodEnd
+        ? `Ends on ${formatDate(sub.currentPeriodEnd)}. You keep access until then.`
+        : sub.currentPeriodEnd
+        ? `Renews on ${formatDate(sub.currentPeriodEnd)}.`
+        : null;
+    }
+    if (sub.status === "trialing" && sub.cancelAtPeriodEnd) detail = `Cancelled. You keep access until ${formatDate(sub.trialEnd || sub.currentPeriodEnd)} and won't be charged.`;
+  } else {
+    status = "Ended";
+    detail = "Your subscription has ended. Your history is safe.";
+  }
+  const canManage = !!sub.customerId;
+  async function manage() {
+    setBusy(true);
+    setErr(null);
+    try {
+      await openPortal();
+    } catch (e) {
+      setErr(e.message || "Couldn't open billing just now.");
+      setBusy(false);
+    }
+  }
+  return (
+    <div style={groupStyle}>
+      <SettingsRow first>
+        <SettingsLine left="Subscription" right={status} />
+        {detail && <div style={{ fontFamily: SYS_FONT, fontSize: 12, color: COLORS.creamDim, marginTop: 8, lineHeight: 1.5 }}>{detail}</div>}
+        {err && <div style={{ fontFamily: SYS_FONT, fontSize: 12, color: COLORS.flag, marginTop: 8 }}>{err}</div>}
+      </SettingsRow>
+      {canManage && (
+        <SettingsRow>
+          <SettingsLine
+            left="Manage subscription"
+            right={<button onClick={manage} disabled={busy} style={linkStyle}>{busy ? "Opening…" : "Change plan, card or cancel ›"}</button>}
+          />
+        </SettingsRow>
+      )}
+    </div>
+  );
+}
+
 function SettingsScreen({
   baselineHandicap,
   onSetBaseline,
@@ -8696,6 +8762,8 @@ function SettingsScreen({
           )}
         </SettingsRow>
       </div>
+
+      <SubscriptionSettingsGroup groupStyle={groupStyle} linkStyle={linkStyle} />
 
       <div style={groupStyle}>
         <SettingsRow first>

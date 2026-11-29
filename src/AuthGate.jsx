@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import GolfPracticeApp, { COLORS, FONT_IMPORT, ProfileSetupWizard, LOGO_SRC, LOGO_PLAYER_SRC } from "./App.jsx";
 import {
   watchAuthState,
@@ -9,7 +9,12 @@ import {
   getUserProfile,
   saveUserProfile,
   importAppDataObject,
+  exportProfileData,
+  applyToCoach,
 } from "./storage.js";
+import { paywallEnabled, watchAccess, openBillingPortal, getCoach, BillingContext } from "./billing.js";
+import Paywall from "./Paywall.jsx";
+import InstallBanner from "./InstallBanner.jsx";
 import { findLegacyLocalProfiles, describeLegacyProfile } from "./legacyLocalData.js";
 
 const AUTH_ERROR_MESSAGES = {
@@ -289,6 +294,82 @@ export default function AuthGate() {
   // once the wizard finishes and the real profile doc is saved.
   const [pendingName, setPendingName] = useState(null);
 
+  // ----- billing (only active when the paywall switch is on; see billing.js) -----
+  const billingOn = useRef(paywallEnabled()).current;
+  const [access, setAccess] = useState({ status: "loading", sub: null, free: false });
+  const [readOnlyView, setReadOnlyView] = useState(false);
+  const [checkoutReturn, setCheckoutReturn] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("checkout") === "success";
+    } catch (e) {
+      return false;
+    }
+  });
+  const [waitedTooLong, setWaitedTooLong] = useState(false);
+  const coachRequestedRef = useRef(false);
+
+  useEffect(() => {
+    // Tidy ?checkout=... out of the address bar once we've read it.
+    try {
+      const u = new URL(window.location.href);
+      if (u.searchParams.has("checkout")) {
+        u.searchParams.delete("checkout");
+        window.history.replaceState({}, "", u.pathname + (u.search ? u.search : "") + u.hash);
+      }
+    } catch (e) {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!billingOn || authState !== "ready" || !user) return undefined;
+    return watchAccess(user.uid, user.email, user.emailVerified, setAccess);
+  }, [billingOn, authState, user]);
+
+  // After a successful Checkout, send the coach connection request the player chose (once).
+  useEffect(() => {
+    if (!billingOn || !checkoutReturn || access.status !== "paid" || coachRequestedRef.current) return;
+    coachRequestedRef.current = true;
+    const coachId = access.sub && access.sub.coachId;
+    if (!coachId || !user) return;
+    (async () => {
+      try {
+        const coach = await getCoach(coachId);
+        await applyToCoach(user.uid, (profile && profile.name) || "Player", user.email || "", coachId, (coach && coach.name) || "");
+      } catch (e) {
+        // non-fatal: they can still add the coach from Settings
+      }
+    })();
+  }, [billingOn, checkoutReturn, access, user, profile]);
+
+  useEffect(() => {
+    if (!checkoutReturn || access.status === "paid" || access.status === "free") {
+      setWaitedTooLong(false);
+      return undefined;
+    }
+    const t = setTimeout(() => setWaitedTooLong(true), 25000);
+    return () => clearTimeout(t);
+  }, [checkoutReturn, access.status]);
+
+  // Lapsed accounts can look at their history but nothing new is saved.
+  function enterReadOnly() {
+    const real = window.storage;
+    window.storage = {
+      get: (k, f) => real.get(k, f),
+      async set() {},
+      async delete() {},
+    };
+    setReadOnlyView(true);
+  }
+  function leaveReadOnly() {
+    if (user) installWindowStorage(user.uid);
+    setReadOnlyView(false);
+  }
+  useEffect(() => {
+    if (billingOn && user && (access.status === "paid" || access.status === "free") && readOnlyView) leaveReadOnly();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [access.status]);
+
   useEffect(() => {
     const unsub = watchAuthState(async (fbUser) => {
       if (!fbUser) {
@@ -382,15 +463,19 @@ export default function AuthGate() {
       createdAt: Date.now(),
     };
     await saveUserProfile(uid, profileDoc);
-    await window.storage.set(
-      "settings:preferences",
-      JSON.stringify({
-        baselineHandicap: payload.baselineHandicap || "tour",
-        units: payload.units || "imperial",
-        rangeTrackingMode: payload.rangeTrackingMode || "distance",
-      }),
-      false
-    );
+    try {
+      await window.storage.set(
+        "settings:preferences",
+        JSON.stringify({
+          baselineHandicap: payload.baselineHandicap || "tour",
+          units: payload.units || "imperial",
+          rangeTrackingMode: payload.rangeTrackingMode || "distance",
+        }),
+        false
+      );
+    } catch (e) {
+      // non-fatal: Settings falls back to sensible defaults
+    }
     setProfile(profileDoc);
     setPendingName(null);
     setAuthState("ready");
@@ -402,7 +487,10 @@ export default function AuthGate() {
 
   if (authState === "signedOut") {
     return (
-      <AuthScreen mode={mode} setMode={setMode} onSubmit={handleAuthSubmit} submitting={submitting} error={authError} />
+      <>
+        <AuthScreen mode={mode} setMode={setMode} onSubmit={handleAuthSubmit} submitting={submitting} error={authError} />
+        <InstallBanner />
+      </>
     );
   }
 
@@ -427,13 +515,82 @@ export default function AuthGate() {
     );
   }
 
+  async function handleExport() {
+    try {
+      await exportProfileData(user.uid, (profile && profile.name) || "profile");
+    } catch (e) {
+      alert((e && e.message) || "Couldn't export just now.");
+    }
+  }
+
+  if (billingOn) {
+    if (access.status === "loading") return <LoadingScreen />;
+    const hasAccess = access.status === "paid" || access.status === "free";
+    if (!hasAccess && checkoutReturn) {
+      return (
+        <div style={{ ...shellStyle, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, textAlign: "center" }}>
+          <style>{FONT_IMPORT}</style>
+          <img src={LOGO_SRC} alt="" style={{ width: 48, height: 48, opacity: 0.8 }} />
+          <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13 }}>
+            {waitedTooLong ? "Your payment went through but is taking a moment to confirm." : "Setting up your free trial…"}
+          </div>
+          {waitedTooLong && (
+            <div style={{ display: "flex", gap: 10 }}>
+              <button onClick={() => window.location.reload()} style={{ ...primaryButtonStyle(false), width: "auto", padding: "10px 24px", marginTop: 0 }}>
+                REFRESH
+              </button>
+              <button onClick={() => setCheckoutReturn(false)} style={{ ...linkButtonStyle, width: "auto", marginTop: 0 }}>
+                Back
+              </button>
+            </div>
+          )}
+        </div>
+      );
+    }
+    if (access.status === "none" || (access.status === "lapsed" && !readOnlyView)) {
+      return (
+        <Paywall
+          user={user}
+          profile={profile}
+          access={access}
+          mode={access.status === "lapsed" ? "lapsed" : "new"}
+          onBackToReadOnly={access.status === "lapsed" ? enterReadOnly : null}
+          onSignOut={handleSwitchProfile}
+          onExport={handleExport}
+        />
+      );
+    }
+  }
+
+  const billingValue = {
+    enabled: billingOn,
+    access,
+    openPortal: openBillingPortal,
+    goPaywall: leaveReadOnlyToPaywall,
+  };
+  function leaveReadOnlyToPaywall() {
+    if (user) installWindowStorage(user.uid);
+    setReadOnlyView(false);
+  }
+
   return (
-    <GolfPracticeApp
-      onSwitchProfile={handleSwitchProfile}
-      onCreateProfile={handleCreateProfile}
-      profileName={profile ? profile.name : ""}
-      profileId={user.uid}
-      profileHandicap={profile ? profile.handicap : null}
-    />
+    <BillingContext.Provider value={billingValue}>
+      {billingOn && access.status === "lapsed" && readOnlyView && (
+        <div style={{ background: COLORS.flag, color: COLORS.cream, fontFamily: "'JetBrains Mono', monospace", fontSize: 12, padding: "8px 12px", textAlign: "center" }}>
+          Read-only: your subscription has ended, so new sessions won't be saved.{" "}
+          <button onClick={leaveReadOnlyToPaywall} style={{ background: "none", border: "none", color: COLORS.cream, textDecoration: "underline", cursor: "pointer", fontFamily: "inherit", fontSize: "inherit" }}>
+            Resubscribe
+          </button>
+        </div>
+      )}
+      <GolfPracticeApp
+        onSwitchProfile={handleSwitchProfile}
+        onCreateProfile={handleCreateProfile}
+        profileName={profile ? profile.name : ""}
+        profileId={user.uid}
+        profileHandicap={profile ? profile.handicap : null}
+      />
+      <InstallBanner />
+    </BillingContext.Provider>
   );
 }

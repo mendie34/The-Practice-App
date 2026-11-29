@@ -113,3 +113,20 @@ Firebase code, but never against Firebase's actual live servers — the sandbox 
 no network access to `*.googleapis.com`. Verification used a hand-built SDK mock instead. The
 one thing that still needs a real-world check after any change here is an actual sign-up →
 wizard → sign-out → sign-in round trip against the live Cloudflare Pages deploy.
+
+## Billing (Stripe) — added 2026-11-29
+- **`stripe-worker/`** — separate Cloudflare Worker `the-practice-app-billing` (own `wrangler.jsonc`, root directory
+  `stripe-worker` in Cloudflare). Stripe Checkout (30-day trial, card up front), Customer Portal, webhook, coach referral
+  ledger (`referrals/{playerUid}`), daily cron that marks fees payable, optional admin payout endpoints. Secrets live in
+  Cloudflare only. See `stripe-worker/README.md`. `node stripe-worker/test/sim.mjs` runs an offline simulation.
+- **`src/billing.js`** — client: `paywallEnabled()`, `startCheckout`, `openBillingPortal`, `watchAccess` (subscription or
+  verified free-list email), `BillingContext`. **The paywall is OFF unless `VITE_PAYWALL=on` at build time or `?paywall=on`
+  was opened in that browser**, so deploying does not affect existing users.
+- **`src/Paywall.jsx`** — plan picker, coach lookup (registered coaches only), free-list email verification, lapsed view.
+- **`src/InstallBanner.jsx`** — Android one-tap install, iPhone Safari "Share > Add to Home Screen" steps.
+- **`src/AuthGate.jsx`** — routes: signed in -> (billing on) paywall / waiting-for-confirmation / read-only (lapsed) / app.
+  After a successful Checkout it sends the coach connection request the player chose.
+- **`firestore.rules.billing`** — rule additions (not yet published). Write enforcement stays off until a document
+  `config/billing` with `enforceWrites: true` exists.
+- Pricing: £3.99/month, £39.99/year, £34.99/year with a registered coach (Stripe lookup keys `practice_monthly`,
+  `practice_yearly`, `practice_yearly_coach`). Referral fee £5, rules in the website's Coach Referral Terms.
