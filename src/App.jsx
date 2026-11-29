@@ -5616,17 +5616,16 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
         : "puttingRandomSetup"
       : BACK_MAP[screen] || "home";
 
-  // The welcome screen is a once-per-open greeting: leaving Home by any route (Settings pill,
-  // a drill card, etc.) counts as seeing it, and if data is slow to load we fall through to Home
-  // rather than leave the player waiting.
+  // The welcome screen stays until the player picks a card, LET'S GO or Skip. The only automatic
+  // fallthrough is when saved data fails to load at all (below).
+  const dataReadyForWelcome = loaded && teeLoaded && shortLoaded && puttLoaded;
   useEffect(() => {
-    if (screen !== "home") setWelcomeDismissed(true);
-  }, [screen]);
-  useEffect(() => {
-    if (welcomeDismissed) return undefined;
-    const t = setTimeout(() => setWelcomeDismissed(true), 4000);
+    // Only a fallback for slow/failed loads — once data is ready the welcome screen stays until
+    // the player picks something.
+    if (welcomeDismissed || dataReadyForWelcome) return undefined;
+    const t = setTimeout(() => setWelcomeDismissed(true), 6000);
     return () => clearTimeout(t);
-  }, [welcomeDismissed]);
+  }, [welcomeDismissed, dataReadyForWelcome]);
 
   // Every screen change starts at the top of the page (the previous screen's scroll position
   // used to carry over, leaving the header off-screen).
@@ -5762,10 +5761,10 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
           />
         )}
 
-        {screen === "home" && !welcomeDismissed && !(loaded && teeLoaded && shortLoaded && puttLoaded) && (
+        {screen === "home" && !welcomeDismissed && !dataReadyForWelcome && (
           <div style={{ color: COLORS.creamDim, fontFamily: SYS_FONT, fontSize: 13, padding: "40px 0", textAlign: "center" }}>Loading…</div>
         )}
-        {screen === "home" && !welcomeDismissed && loaded && teeLoaded && shortLoaded && puttLoaded && (
+        {screen === "home" && !welcomeDismissed && dataReadyForWelcome && (
           <WelcomeScreen
             profileName={profileName}
             data={buildWelcomeSuggestions({ history, teeHistory, shortHistory, puttHistory, units })}
@@ -6553,10 +6552,11 @@ function Header({ screen, onSettings, onHome, onBack, backDestination }) {
           <div
             style={{
               fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-              fontSize: 19,
+              fontSize: 16,
               letterSpacing: 0.5,
               lineHeight: 1,
               color: COLORS.cream,
+              whiteSpace: "nowrap",
             }}
           >
             THE PRACTICE APP
@@ -8367,33 +8367,35 @@ const SETTINGS_INFO = {
 function SettingsInfoSheet({ infoKey, onClose }) {
   const info = SETTINGS_INFO[infoKey];
   if (!info) return null;
+  // Same centred modal as HomeInfoModal (the ⓘ on each game tile) so every info popup matches.
   return (
     <div
       onClick={onClose}
       style={{
         position: "fixed",
         inset: 0,
-        background: "rgba(20,20,18,0.7)",
+        background: "rgba(10,22,15,0.75)",
         display: "flex",
-        alignItems: "flex-end",
+        alignItems: "center",
         justifyContent: "center",
-        zIndex: 1000,
+        padding: 24,
+        zIndex: 50,
       }}
     >
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
+          background: COLORS.turf,
+          border: `1px solid ${COLORS.creamDim}33`,
+          borderRadius: 14,
+          padding: 20,
+          maxWidth: 360,
           width: "100%",
-          maxWidth: 480,
-          background: "#262624",
-          borderRadius: "18px 18px 0 0",
-          padding: "18px 18px 28px",
-          borderTop: `1px solid ${COLORS.creamDim}33`,
         }}
       >
-        <div style={{ fontFamily: SYS_FONT, fontSize: 18, color: COLORS.cream, marginBottom: 8 }}>{info.title}</div>
+        <div style={{ fontFamily: SYS_FONT, fontSize: 22, letterSpacing: 1, color: COLORS.cream }}>{info.title}</div>
         {info.body.map((p, i) => (
-          <div key={i} style={{ fontFamily: SYS_FONT, fontSize: 13, color: COLORS.cream, opacity: 0.85, lineHeight: 1.55, marginBottom: 10 }}>
+          <div key={i} style={{ fontFamily: "'Inter', sans-serif", fontSize: 14, color: COLORS.cream, marginTop: i === 0 ? 10 : 8, lineHeight: 1.6 }}>
             {p}
           </div>
         ))}
@@ -8401,15 +8403,15 @@ function SettingsInfoSheet({ infoKey, onClose }) {
           onClick={onClose}
           style={{
             width: "100%",
-            marginTop: 6,
-            padding: 12,
+            marginTop: 16,
+            padding: "11px 0",
             borderRadius: 10,
             border: "none",
             background: COLORS.fairway,
             color: COLORS.cream,
             fontFamily: SYS_FONT,
-            fontSize: 14,
-            fontWeight: 600,
+            fontSize: 16,
+            letterSpacing: 1,
             cursor: "pointer",
           }}
         >
@@ -8540,6 +8542,7 @@ function SettingsScreen({
     <div>
       <div style={{ marginBottom: 16 }}>
         <div style={{ fontFamily: SYS_FONT, fontSize: 24, letterSpacing: 1, lineHeight: 1 }}>SETTINGS</div>
+        <div style={{ fontFamily: SYS_FONT, fontSize: 11, color: COLORS.creamDim, marginTop: 2 }}>Baseline, units and your account</div>
       </div>
 
       <div style={groupStyle}>
@@ -8817,8 +8820,8 @@ function AddCoachScreen({ profileId, profileName, myCoachLinks, onBack }) {
   return (
     <div>
       <div style={{ marginBottom: 16 }}>
-        <SectionLabel>SETTINGS · COACH</SectionLabel>
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 24, marginTop: 2 }}>Add a coach</div>
+        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 24, letterSpacing: 1, lineHeight: 1 }}>ADD A COACH</div>
+        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, marginTop: 2 }}>Settings · Coach</div>
       </div>
 
       <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
@@ -9043,7 +9046,7 @@ function CoachSummaryScreen({ profileName, profileHandicap, baselineHandicap, ra
 
   return (
     <div>
-      <div className="no-print" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+      <div className="no-print">
         <TimescalePicker value={timescale} onChange={setTimescale} />
       </div>
 
@@ -9161,9 +9164,9 @@ function AnalysisScreen({
 }) {
   return (
     <div>
-      <div style={{ marginBottom: 18 }}>
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 30, letterSpacing: 1, lineHeight: 1 }}>ANALYSIS</div>
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 12, color: COLORS.creamDim, marginTop: 2 }}>
+      <div style={{ marginBottom: 16 }}>
+        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 24, letterSpacing: 1, lineHeight: 1 }}>ANALYSIS</div>
+        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, marginTop: 2 }}>
           Track your progress across every session
         </div>
       </div>
@@ -12495,6 +12498,29 @@ function buildWelcomeSuggestions({ history, teeHistory, shortHistory, puttHistor
     });
   }
 
+  // Always offer 3: top up with the least-recently-practised areas (never-tried ones first).
+  if (out.length < 3) {
+    const pool = [
+      ...areas.map((a) => ({ name: a.name, screen: a.screen, days: a.days })),
+      { name: "The 9-ball game", screen: "nineBall", days: null, blurb: "Nine different shots, one score out of 18." },
+    ];
+    const usedScreens = new Set(out.map((o) => o.action.screen));
+    pool
+      .filter((a) => !usedScreens.has(a.screen))
+      .sort((a, b) => (b.days === null ? 9999 : b.days) - (a.days === null ? 9999 : a.days))
+      .forEach((a) => {
+        if (out.length >= 3) return;
+        out.push({
+          key: `fill-${a.screen}`,
+          tag: a.days === null ? "TRY SOMETHING NEW" : "KEEP IT SHARP",
+          tagColor: COLORS.fairwayLight,
+          title: a.name,
+          why: a.blurb || (a.days === null ? "You haven't practised this yet." : `Last practised ${welcomeAgo(a.days)}.`),
+          action: { screen: a.screen },
+        });
+      });
+  }
+
   return {
     suggestions: out.slice(0, 3),
     lastLine: lastArea ? `Last practised ${welcomeAgo(lastArea.days)} · ${lastArea.name}` : null,
@@ -12507,14 +12533,12 @@ function WelcomeScreen({ profileName, data, onPick, onSkip }) {
   const { suggestions, lastLine, isNew } = data;
   const goalLabel = isNew
     ? "Pick a drill to get started"
-    : suggestions.length
-    ? "Here's what to work on today"
-    : "You're on track — pick any drill";
+    : "Here's what to work on today";
   return (
     <div>
       <div style={{ marginBottom: 18 }}>
-        <div style={{ fontFamily: SYS_FONT, fontSize: 11, color: COLORS.creamDim, letterSpacing: 1.5 }}>WELCOME</div>
-        <div style={{ fontFamily: SYS_FONT, fontSize: 30, marginTop: 2 }}>{first ? `Welcome, ${first}` : "Welcome"}</div>
+        <div style={{ fontFamily: SYS_FONT, fontSize: 11, color: COLORS.creamDim, letterSpacing: 1.5 }}>WELCOME BACK</div>
+        <div style={{ fontFamily: SYS_FONT, fontSize: 26, marginTop: 2 }}>{first ? `Welcome, ${first}` : "Welcome"}</div>
         {lastLine && <div style={{ fontFamily: SYS_FONT, fontSize: 12, color: COLORS.creamDim, marginTop: 4 }}>{lastLine}</div>}
       </div>
 
@@ -14918,7 +14942,7 @@ function GappingManualClubsScreen({ selectedClubs, onToggleClub, customClubs, on
   return (
     <div>
       <div style={{ marginBottom: 12 }}>
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 24, letterSpacing: 1, lineHeight: 1 }}>ENTER YOUR OWN YARDAGES</div>
+        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 24, letterSpacing: 1, lineHeight: 1 }}>YOUR OWN YARDAGES</div>
         <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, marginTop: 2 }}>
           Select which clubs you want to add — you'll type in a distance for each on the next screen
         </div>
@@ -15981,8 +16005,8 @@ function NineBallScreen({ units }) {
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", marginBottom: 10 }}>
         <div>
-          <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, letterSpacing: 1.5 }}>THE RANGE</div>
-          <div style={{ fontFamily: DISP_FONT, fontSize: 24, fontWeight: 700, marginTop: 2 }}>The 9-ball game</div>
+          <div style={{ fontFamily: DISP_FONT, fontSize: 24, letterSpacing: 1, lineHeight: 1 }}>THE 9-BALL GAME</div>
+          <div style={{ fontFamily: DISP_FONT, fontSize: 11, color: COLORS.creamDim, marginTop: 2 }}>Nine random shots — score each 2, 1 or 0</div>
         </div>
         <div style={{ textAlign: "right" }}>
           <div style={{ fontFamily: DISP_FONT, fontSize: 34, lineHeight: 1, color: COLORS.fairwayLight }}>
@@ -16504,7 +16528,7 @@ function CompeteChooseScreen({ onNavigate }) {
         <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, marginTop: 2 }}>
           Choose what you're playing
         </div>
-        <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 13, color: COLORS.cream, marginTop: 8, lineHeight: 1.5 }}>
+        <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 12, color: COLORS.creamDim, marginTop: 8, lineHeight: 1.5 }}>
           2-4 players go head-to-head on the same device, taking turns each round and racking up
           points for whoever gets closest — most points (or fewest putts in Putting) wins by the
           end. Or skip the live round and Compare your practice stats against friends instead.
