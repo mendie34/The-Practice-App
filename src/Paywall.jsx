@@ -55,7 +55,7 @@ function PlanCard({ id, selected, onSelect, badge, price, per, note }) {
   );
 }
 
-export default function Paywall({ user, profile, access, mode, onBackToReadOnly, onSignOut, onExport }) {
+export default function Paywall({ user, profile, access, mode, onBackToReadOnly, onSignOut, onExport, onExplore }) {
   // mode: "new" (never subscribed) | "lapsed" (subscription ended)
   const lapsed = mode === "lapsed";
   const trialAvailable = !(access && access.sub && access.sub.trialUsed);
@@ -242,6 +242,11 @@ export default function Paywall({ user, profile, access, mode, onBackToReadOnly,
             ) : (
               <button type="button" onClick={sendVerify} style={linkBtn}>Send verification email</button>
             )}
+          </div>
+        )}
+        {!lapsed && onExplore && (
+          <div style={{ marginBottom: 8 }}>
+            <button type="button" onClick={onExplore} style={linkBtn}>Look around the app first</button>
           </div>
         )}
         {lapsed && onBackToReadOnly && (

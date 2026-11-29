@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef } from "react";
-import GolfPracticeApp, { COLORS, FONT_IMPORT, ProfileSetupWizard, LOGO_SRC, LOGO_PLAYER_SRC } from "./App.jsx";
+import { useState, useEffect, useRef, useMemo, useLayoutEffect } from "react";
+import GolfPracticeApp, { COLORS, FONT_IMPORT, ProfileSetupWizard, LOGO_SRC, LOGO_PLAYER_SRC, buildExploreData } from "./App.jsx";
 import {
   watchAuthState,
   signUp,
@@ -277,6 +277,75 @@ function MigrationPrompt({ candidates, onMigrate, onSkip, busy }) {
   );
 }
 
+// Pre-payment "Explore the app": the real app running on a ready-made sample player. Nothing is
+// saved (window.storage is swapped for a no-op shim while this is mounted, and the real one is put
+// back when it unmounts). A fixed bar at the bottom carries the way into the free trial.
+function ExploreMode({ uid, onStart, onSignOut }) {
+  const data = useMemo(() => buildExploreData(), []);
+  useLayoutEffect(() => {
+    window.storage = {
+      async get() {
+        return null;
+      },
+      async set() {},
+      async delete() {},
+    };
+    return () => {
+      installWindowStorage(uid);
+    };
+  }, [uid]);
+  return (
+    <>
+      <GolfPracticeApp
+        onSwitchProfile={onSignOut}
+        onCreateProfile={onSignOut}
+        profileName="Sample player"
+        profileId={uid}
+        profileHandicap="15"
+        exploreData={data}
+      />
+      <div style={{ height: 74 }} />
+      <div
+        style={{
+          position: "fixed",
+          left: 0,
+          right: 0,
+          bottom: 0,
+          zIndex: 5000,
+          background: COLORS.turfDark,
+          borderTop: `1px solid ${COLORS.creamDim}33`,
+          padding: "10px 14px calc(10px + env(safe-area-inset-bottom))",
+          display: "flex",
+          alignItems: "center",
+          gap: 12,
+          boxSizing: "border-box",
+        }}
+      >
+        <div style={{ flex: 1, fontFamily: "'Inter', sans-serif", fontSize: 12, lineHeight: 1.35, color: COLORS.cream }}>
+          Exploring with sample data. Nothing here is saved.
+        </div>
+        <button
+          onClick={onStart}
+          style={{
+            padding: "10px 16px",
+            borderRadius: 10,
+            border: "none",
+            background: COLORS.fairway,
+            color: COLORS.cream,
+            fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+            fontSize: 14,
+            letterSpacing: 0.8,
+            cursor: "pointer",
+            whiteSpace: "nowrap",
+          }}
+        >
+          START FREE TRIAL
+        </button>
+      </div>
+    </>
+  );
+}
+
 export default function AuthGate() {
   // loading | signedOut | needsProfile | ready
   const [authState, setAuthState] = useState("loading");
@@ -306,6 +375,8 @@ export default function AuthGate() {
     }
   });
   const [waitedTooLong, setWaitedTooLong] = useState(false);
+  // null = default for where the person is (new account: Explore first; existing account: plan screen)
+  const [explorePhase, setExplorePhase] = useState(null); // null | "explore" | "plan"
   const coachRequestedRef = useRef(false);
 
   useEffect(() => {
@@ -322,13 +393,13 @@ export default function AuthGate() {
   }, []);
 
   useEffect(() => {
-    if (!billingOn || authState !== "ready" || !user) return undefined;
+    if (!billingOn || (authState !== "ready" && authState !== "needsProfile") || !user) return undefined;
     return watchAccess(user.uid, user.email, user.emailVerified, setAccess);
   }, [billingOn, authState, user]);
 
   // After a successful Checkout, send the coach connection request the player chose (once).
   useEffect(() => {
-    if (!billingOn || !checkoutReturn || access.status !== "paid" || coachRequestedRef.current) return;
+    if (!billingOn || !checkoutReturn || authState !== "ready" || access.status !== "paid" || coachRequestedRef.current) return;
     coachRequestedRef.current = true;
     const coachId = access.sub && access.sub.coachId;
     if (!coachId || !user) return;
@@ -340,7 +411,7 @@ export default function AuthGate() {
         // non-fatal: they can still add the coach from Settings
       }
     })();
-  }, [billingOn, checkoutReturn, access, user, profile]);
+  }, [billingOn, checkoutReturn, authState, access, user, profile]);
 
   useEffect(() => {
     if (!checkoutReturn || access.status === "paid" || access.status === "free") {
@@ -451,8 +522,9 @@ export default function AuthGate() {
 
   async function handleWizardComplete(payload) {
     const uid = user.uid;
+    const fallbackName = (user.displayName || (user.email ? user.email.split("@")[0] : "") || "Player").trim();
     const profileDoc = {
-      name: payload.name,
+      name: payload.name || fallbackName,
       handicap: payload.handicap,
       email: payload.email,
       trackingMode: payload.trackingMode,
@@ -494,6 +566,68 @@ export default function AuthGate() {
     );
   }
 
+  async function handleExport() {
+    try {
+      await exportProfileData(user.uid, (profile && profile.name) || "profile");
+    } catch (e) {
+      alert((e && e.message) || "Couldn't export just now.");
+    }
+  }
+
+  function settingUpScreen() {
+    return (
+      <div style={{ ...shellStyle, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, textAlign: "center" }}>
+        <style>{FONT_IMPORT}</style>
+        <img src={LOGO_SRC} alt="" style={{ width: 48, height: 48, opacity: 0.8 }} />
+        <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13 }}>
+          {waitedTooLong ? "Your payment went through but is taking a moment to confirm." : "Setting up your free trial…"}
+        </div>
+        {waitedTooLong && (
+          <div style={{ display: "flex", gap: 10 }}>
+            <button onClick={() => window.location.reload()} style={{ ...primaryButtonStyle(false), width: "auto", padding: "10px 24px", marginTop: 0 }}>
+              REFRESH
+            </button>
+            <button onClick={() => setCheckoutReturn(false)} style={{ ...linkButtonStyle, width: "auto", marginTop: 0 }}>
+              Back
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // The billing gate, shared by brand-new accounts (before setup) and existing ones. Returns the
+  // screen to show instead of the app, or null to carry on. New accounts land in Explore first,
+  // then the plan screen; setup comes after payment.
+  function billingGate() {
+    if (!billingOn) return null;
+    if (access.status === "loading") return <LoadingScreen />;
+    const hasAccess = access.status === "paid" || access.status === "free";
+    if (hasAccess) return null;
+    if (checkoutReturn) return settingUpScreen();
+    const lapsedNow = access.status === "lapsed";
+    if (lapsedNow && readOnlyView) return null;
+    const phase = explorePhase || (authState === "needsProfile" ? "explore" : "plan");
+    if (!lapsedNow && phase === "explore") {
+      return <ExploreMode uid={user.uid} onStart={() => setExplorePhase("plan")} onSignOut={handleSwitchProfile} />;
+    }
+    if (access.status === "none" || lapsedNow) {
+      return (
+        <Paywall
+          user={user}
+          profile={profile}
+          access={access}
+          mode={lapsedNow ? "lapsed" : "new"}
+          onBackToReadOnly={lapsedNow ? enterReadOnly : null}
+          onSignOut={handleSwitchProfile}
+          onExport={handleExport}
+          onExplore={lapsedNow ? null : () => setExplorePhase("explore")}
+        />
+      );
+    }
+    return null;
+  }
+
   if (authState === "needsProfile") {
     if (migrationCandidates && migrationCandidates.length) {
       return (
@@ -505,6 +639,8 @@ export default function AuthGate() {
         />
       );
     }
+    const gate = billingGate();
+    if (gate) return gate;
     return (
       <ProfileSetupWizard
         onComplete={handleWizardComplete}
@@ -515,52 +651,8 @@ export default function AuthGate() {
     );
   }
 
-  async function handleExport() {
-    try {
-      await exportProfileData(user.uid, (profile && profile.name) || "profile");
-    } catch (e) {
-      alert((e && e.message) || "Couldn't export just now.");
-    }
-  }
-
-  if (billingOn) {
-    if (access.status === "loading") return <LoadingScreen />;
-    const hasAccess = access.status === "paid" || access.status === "free";
-    if (!hasAccess && checkoutReturn) {
-      return (
-        <div style={{ ...shellStyle, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, textAlign: "center" }}>
-          <style>{FONT_IMPORT}</style>
-          <img src={LOGO_SRC} alt="" style={{ width: 48, height: 48, opacity: 0.8 }} />
-          <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13 }}>
-            {waitedTooLong ? "Your payment went through but is taking a moment to confirm." : "Setting up your free trial…"}
-          </div>
-          {waitedTooLong && (
-            <div style={{ display: "flex", gap: 10 }}>
-              <button onClick={() => window.location.reload()} style={{ ...primaryButtonStyle(false), width: "auto", padding: "10px 24px", marginTop: 0 }}>
-                REFRESH
-              </button>
-              <button onClick={() => setCheckoutReturn(false)} style={{ ...linkButtonStyle, width: "auto", marginTop: 0 }}>
-                Back
-              </button>
-            </div>
-          )}
-        </div>
-      );
-    }
-    if (access.status === "none" || (access.status === "lapsed" && !readOnlyView)) {
-      return (
-        <Paywall
-          user={user}
-          profile={profile}
-          access={access}
-          mode={access.status === "lapsed" ? "lapsed" : "new"}
-          onBackToReadOnly={access.status === "lapsed" ? enterReadOnly : null}
-          onSignOut={handleSwitchProfile}
-          onExport={handleExport}
-        />
-      );
-    }
-  }
+  const gate = billingGate();
+  if (gate) return gate;
 
   const billingValue = {
     enabled: billingOn,
