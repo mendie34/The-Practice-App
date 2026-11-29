@@ -1,1 +1,7 @@
-{ "name": "the-practice-app-billing", "private": true, "version": "1.0.0", "type": "module" }
+{
+  "name": "the-practice-app-billing",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": { "build": "node --check src/index.js", "test": "node test/sim.mjs" }
+}
