@@ -13,6 +13,7 @@
 // Offline: Firestore's persistent local cache is enabled below, so reads/writes work with no
 // connection (queued locally) and sync automatically the moment the device is back online — the
 // same "just works on the range with no signal" behavior the app already had with IndexedDB.
+import { coachCode, normaliseCode } from "./coachCode.js";
 import { initializeApp } from "firebase/app";
 import {
   getAuth,
@@ -73,6 +74,10 @@ export const APP_DATA_KEYS = [
   "compete:sessions",
   "compete:shortgame:sessions",
   "compete:putting:sessions",
+  // The 9-ball game: finished rounds, and the round in progress. Without these, Export, Import and
+  // moving a device's data into a new account all silently skipped 9-ball rounds.
+  "range:nineBallSessions",
+  "range:nineBallActive",
   ];
 
 let activeUid = null;
@@ -243,6 +248,9 @@ export async function searchCoaches(queryText) {
   const all = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const q = (queryText || "").trim().toLowerCase();
   if (!q) return all;
+  const code = normaliseCode(q);
+  const byCode = all.filter((c) => normaliseCode(coachCode(c.id)) === code);
+  if (byCode.length) return byCode;
   return all.filter(
     (c) => (c.name || "").toLowerCase().includes(q) || (c.email || "").toLowerCase().includes(q)
   );

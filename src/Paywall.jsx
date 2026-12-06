@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { COLORS, FONT_IMPORT, LOGO_SRC } from "./App.jsx";
 import { searchCoaches } from "./storage.js";
+import { pendingCoachCode, clearCoachCode } from "./referral.js";
 import { startCheckout, resendVerificationEmail, refreshVerification, PLAN_INFO, formatDate } from "./billing.js";
 
 const SYS = "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
@@ -93,6 +94,22 @@ export default function Paywall({ user, profile, access, mode, onBackToReadOnly,
     };
   }, [coachQuery, coach, user.uid]);
 
+  // Arrived from a coach's invite link or QR code: fill the coach in. "Change" removes them.
+  useEffect(() => {
+    const code = pendingCoachCode();
+    if (!code) return;
+    let cancelled = false;
+    searchCoaches(code)
+      .then((list) => {
+        const matches = list.filter((c) => c.id !== user.uid);
+        if (!cancelled && matches.length === 1) setCoach(matches[0]);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [user.uid]);
+
   const finalPlan = plan === "yearly" && coach ? "yearly_coach" : plan;
   const info = PLAN_INFO[finalPlan];
 
@@ -167,7 +184,7 @@ export default function Paywall({ user, profile, access, mode, onBackToReadOnly,
                     : "We'll send them a connection request. The coach rate applies to the yearly plan."}
                 </div>
               </div>
-              <button type="button" onClick={() => { setCoach(null); setCoachQuery(""); }} style={{ background: "none", border: "none", color: COLORS.creamDim, textDecoration: "underline", cursor: "pointer", fontFamily: SYS, fontSize: 12 }}>
+              <button type="button" onClick={() => { setCoach(null); setCoachQuery(""); clearCoachCode(); }} style={{ background: "none", border: "none", color: COLORS.creamDim, textDecoration: "underline", cursor: "pointer", fontFamily: SYS, fontSize: 12 }}>
                 Change
               </button>
             </div>
@@ -177,7 +194,7 @@ export default function Paywall({ user, profile, access, mode, onBackToReadOnly,
                 type="text"
                 value={coachQuery}
                 onChange={(e) => setCoachQuery(e.target.value)}
-                placeholder="Your coach's name or email"
+                placeholder="Coach code, name or email"
                 style={{ width: "100%", background: COLORS.turfDark, border: `1px solid ${COLORS.creamDim}33`, borderRadius: 8, color: COLORS.cream, fontFamily: SYS, fontSize: 16, padding: "10px 12px", boxSizing: "border-box" }}
               />
               {coaches.map((c) => (
