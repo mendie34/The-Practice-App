@@ -130,3 +130,8 @@ wizard → sign-out → sign-in round trip against the live Cloudflare Pages dep
   `config/billing` with `enforceWrites: true` exists.
 - Pricing: £3.99/month, £39.99/year, £34.99/year with a registered coach (Stripe lookup keys `practice_monthly`,
   `practice_yearly`, `practice_yearly_coach`). Referral fee £5, rules in the website's Coach Referral Terms.
+- **Sign-up flow (billing on)**: account -> Explore (real app on a sample player, read-only, `ExploreMode` in
+  `AuthGate.jsx` + `buildExploreData()` and the `exploreData` prop in `App.jsx`) -> plan/payment (`Paywall.jsx`) ->
+  one-page `ProfileSetupWizard` -> app. Billing off: account -> setup -> app. The Settings "Sample data" buttons were
+  removed (Settings keeps a "Clear all practice sessions" row). The coach connection request after checkout waits until
+  the profile exists.

@@ -1119,6 +1119,19 @@ function generateFakeTeeSessions(count = 12) {
 }
 // ===== END TEMP TEE ACCURACY TEST DATA =====
 
+// Ready-made sample player for the pre-payment "Explore the app" mode (see AuthGate.jsx).
+// Built from the same generators as the old Settings sample-data buttons. Nothing here is ever
+// saved: AuthGate swaps window.storage for a read-only shim while exploring.
+export function buildExploreData() {
+  return {
+    "golf:sessions": JSON.stringify(generateFakeSessions(12)),
+    "tee:sessions": JSON.stringify(generateFakeTeeSessions(10)),
+    "shortgame:sessions": JSON.stringify(generateFakeShortGameSessions(10)),
+    "putting:sessions": JSON.stringify([...generateFakePuttingSessions(10), ...generateFakeCourseRounds(6)]),
+    "settings:preferences": JSON.stringify({ baselineHandicap: "15", units: "imperial", rangeTrackingMode: "distance" }),
+  };
+}
+
 const YARDAGE_PRESETS = [
   { label: "All", min: 0, max: 300 },
   { label: "25-50", min: 25, max: 50 },
@@ -2975,7 +2988,7 @@ function computePuttCompeteTallies(players, holeResults) {
   return totals;
 }
 
-export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, profileName, profileId, profileHandicap }) {
+export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, profileName, profileId, profileHandicap, exploreData = null }) {
   const [screen, setScreen] = useState("home"); // home | setup | practice | summary | analysis | shortgame | putting | puttingPractice | puttingSummary
   const [welcomeDismissed, setWelcomeDismissed] = useState(false); // welcome screen shows once per app open
   const [shotCount, setShotCount] = useState(9);
@@ -3215,7 +3228,8 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
   // (loadAllAppDataDemo), rather than 7 separate effects each doing their own round-trip(s).
   useEffect(() => {
     (async () => {
-      const data = await loadAllAppData();
+      // exploreData (pre-payment Explore mode) stands in for the account's stored data.
+      const data = exploreData || (await loadAllAppData());
 
       if (data["golf:sessions"]) {
         try {
@@ -5558,34 +5572,7 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
     setScreen("yardagesChoose");
   }
 
-  // Adds 10 sample sessions to every section in one go, rather than loading each area separately.
-  async function loadSampleDataForAllSections() {
-    const newRangeHistory = [...generateFakeSessions(10), ...history];
-    setHistory(newRangeHistory);
-
-    const newTeeHistory = [...generateFakeTeeSessions(10), ...teeHistory];
-    setTeeHistory(newTeeHistory);
-
-    const newShortHistory = [...generateFakeShortGameSessions(10), ...shortHistory];
-    setShortHistory(newShortHistory);
-
-    const newPuttHistory = [...generateFakePuttingSessions(10), ...generateFakeCourseRounds(10), ...puttHistory];
-    setPuttHistory(newPuttHistory);
-
-    try {
-      await Promise.all([
-        window.storage.set("golf:sessions", JSON.stringify(newRangeHistory), false),
-        window.storage.set("tee:sessions", JSON.stringify(newTeeHistory), false),
-        window.storage.set("shortgame:sessions", JSON.stringify(newShortHistory), false),
-        window.storage.set("putting:sessions", JSON.stringify(newPuttHistory), false),
-      ]);
-    } catch (e) {
-      // non-fatal — sessions are still shown from local state even if a write failed
-    }
-  }
-
-  // Wipes every section's session history in one go — the counterpart to the "add 10 to every
-  // section" button above.
+  // Wipes every section's session history in one go (Settings > Clear all practice sessions).
   async function clearAllSampleDataForAllSections() {
     setHistory([]);
     setTeeHistory([]);
@@ -5872,7 +5859,6 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
                 onClear: clearAllPaceSessions,
               },
             ]}
-            onLoadAllSampleData={loadSampleDataForAllSections}
             onClearAllSampleData={clearAllSampleDataForAllSections}
             myCoachLinks={myCoachLinks}
             onOpenAddCoach={() => setScreen("addCoach")}
@@ -8546,7 +8532,6 @@ function SettingsScreen({
   onExportData,
   onImportData,
   sampleDataAreas,
-  onLoadAllSampleData,
   onClearAllSampleData,
   myCoachLinks,
   onOpenAddCoach,
@@ -8561,7 +8546,6 @@ function SettingsScreen({
       : null;
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
   const [infoKey, setInfoKey] = useState(null);
-  const [sampleOpen, setSampleOpen] = useState(false);
   const sampleTotal = sampleDataAreas.reduce((a, area) => a + area.count, 0);
   const baselineLabel = (BASELINE_OPTIONS.find((b) => b.key === baselineHandicap) || {}).label || "";
   const info = (k) => <InlineInfoButton onClick={() => setInfoKey(k)} />;
@@ -8738,30 +8722,19 @@ function SettingsScreen({
         </SettingsRow>
       </div>
 
-      <div style={groupStyle}>
-        <SettingsRow first>
-          <SettingsLine
-            left={<>Sample data {info("sample")}</>}
-            right={`${sampleTotal} session${sampleTotal === 1 ? "" : "s"} ${sampleOpen ? "⌄" : "›"}`}
-            onClick={() => setSampleOpen((o) => !o)}
-          />
-          {sampleOpen && (
-            <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-              <button onClick={onLoadAllSampleData} style={outlineBtn(`${COLORS.sand}99`)}>+ ADD 10 PER SECTION</button>
-              <button
-                onClick={onClearAllSampleData}
-                disabled={sampleTotal === 0}
-                style={{
-                  ...outlineBtn(sampleTotal === 0 ? `${COLORS.creamDim}33` : COLORS.flag),
-                  cursor: sampleTotal === 0 ? "not-allowed" : "pointer",
-                }}
-              >
-                CLEAR ALL
-              </button>
-            </div>
-          )}
-        </SettingsRow>
-      </div>
+      {sampleTotal > 0 && (
+        <div style={groupStyle}>
+          <SettingsRow first>
+            <SettingsLine
+              left="Clear all practice sessions"
+              right={`${sampleTotal} session${sampleTotal === 1 ? "" : "s"}`}
+              onClick={() => {
+                if (window.confirm("Delete every practice session on this profile? This can't be undone.")) onClearAllSampleData();
+              }}
+            />
+          </SettingsRow>
+        </div>
+      )}
 
       <SubscriptionSettingsGroup groupStyle={groupStyle} linkStyle={linkStyle} />
 
@@ -23701,79 +23674,30 @@ function suggestBaselineFromHandicap(handicap) {
 }
 
 export function ProfileSetupWizard({ onComplete, initialFirstName = "", initialSurname = "", initialEmail = "" }) {
-  // handicap | baseline | tracking | device | device-method | coach | emailopt | done
-  // Name and email are already collected at sign-up (see AuthGate.jsx) and passed in as props —
-  // asking again here would just duplicate the account-creation form, so there's no identity step.
-  const [step, setStep] = useState("handicap");
-  const [firstName] = useState(initialFirstName);
-  const [surname] = useState(initialSurname);
-  const [email] = useState(initialEmail);
+  // One short page (it used to be six screens). Name and email are collected at sign-up and
+  // passed in as props. Everything here can be changed later in Settings.
+  const firstName = initialFirstName;
+  const surname = initialSurname;
+  const email = initialEmail;
   const [handicap, setHandicap] = useState("");
   const [units, setUnits] = useState("imperial"); // imperial | metric
   const [baseline, setBaseline] = useState("tour");
-  const [trackingMode, setTrackingMode] = useState("sg"); // sg | points (points not built yet)
-  const [device, setDevice] = useState(null); // "yes" | "no"
-  const [deviceMethod, setDeviceMethod] = useState(null); // "distance" | "rating"
-  const [hasCoach, setHasCoach] = useState(null); // "yes" | "no"
+  const [baselineTouched, setBaselineTouched] = useState(false);
+  const [device, setDevice] = useState("no"); // "yes" | "no"
+  const [deviceMethod, setDeviceMethod] = useState("distance"); // "distance" | "rating" (when no device)
+  const [hasCoach, setHasCoach] = useState("no"); // "yes" | "no"
   const [coachQuery, setCoachQuery] = useState("");
-  const [monthlyEmailOptIn, setMonthlyEmailOptIn] = useState(null); // "yes" | "no"
+  const [monthlyEmailOptIn, setMonthlyEmailOptIn] = useState("no"); // "yes" | "no" (opt-in, off by default)
 
-  const TOTAL_STEPS = 6;
-  const STEP_NUMBER = {
-    handicap: 1,
-    baseline: 2,
-    tracking: 3,
-    device: 4,
-    "device-method": 4,
-    coach: 5,
-    emailopt: 6,
-  };
-
-  function handleHandicapNext() {
-    setBaseline(suggestBaselineFromHandicap(handicap));
-    setStep("baseline");
-  }
-
-  function handleBaselineNext() {
-    setStep("tracking");
-  }
-
-  function handleTrackingNext() {
-    setStep("device");
-  }
-
-  function handleDeviceYes() {
-    setDevice("yes");
-    setStep("coach");
-  }
-
-  function handleDeviceNo() {
-    setDevice("no");
-    setStep("device-method");
-  }
-
-  function handleDeviceMethod(method) {
-    setDeviceMethod(method);
-    setStep("coach");
-  }
-
-  function handleCoachNo() {
-    setHasCoach("no");
-    setStep("emailopt");
-  }
-
-  function handleCoachNext() {
-    if (hasCoach === "yes" && !coachQuery.trim()) return;
-    setStep("emailopt");
-  }
-
-  function handleEmailOptNext() {
-    if (!monthlyEmailOptIn) return;
-    setStep("done");
+  function onHandicapChange(v) {
+    setHandicap(v);
+    // Keep the suggested baseline following the handicap until the player picks one themselves.
+    if (!baselineTouched) setBaseline(suggestBaselineFromHandicap(v));
   }
 
   function handleFinish() {
     const rangeTrackingMode = device === "yes" ? "distance" : deviceMethod;
+    const coachText = hasCoach === "yes" ? coachQuery.trim() : "";
     onComplete({
       name: `${firstName.trim()} ${surname.trim()}`.trim(),
       firstName: firstName.trim(),
@@ -23782,86 +23706,53 @@ export function ProfileSetupWizard({ onComplete, initialFirstName = "", initialS
       handicap: handicap.trim() === "" ? null : handicap,
       units,
       baselineHandicap: baseline,
-      trackingMode,
+      trackingMode: "sg",
       rangeTrackingMode,
-      hasCoach: hasCoach === "yes",
-      // Not yet a resolved coach — just the player's own search text, carried through so the
-      // app can open AddCoachScreen pre-filled with it rather than blind-applying to a guess.
-      pendingCoachQuery: hasCoach === "yes" ? coachQuery.trim() : null,
+      hasCoach: !!coachText,
+      // Not yet a resolved coach: the player's own search text, carried through so the app can
+      // open AddCoachScreen pre-filled with it rather than blind-applying to a guess.
+      pendingCoachQuery: coachText || null,
       monthlyEmailOptIn: monthlyEmailOptIn === "yes",
       onboardingComplete: true,
     });
   }
 
-  const cardStyle = { maxWidth: 420, margin: "0 auto" };
-  const stepLabel = STEP_NUMBER[step] ? `STEP ${STEP_NUMBER[step]} OF ${TOTAL_STEPS}` : "ALL SET";
-
+  const label = { fontFamily: SYS_FONT, fontSize: 11, letterSpacing: 0.5, color: COLORS.creamDim, marginTop: 14 };
+  const help = { fontFamily: "'Inter', sans-serif", fontSize: 12, color: COLORS.creamDim, marginTop: 3, lineHeight: 1.4 };
   const inputStyle = {
     width: "100%",
-    marginTop: 10,
+    marginTop: 6,
     background: COLORS.turfDark,
     border: `1px solid ${COLORS.creamDim}33`,
     borderRadius: 8,
     color: COLORS.cream,
     fontFamily: "'Inter', sans-serif",
     fontSize: 16,
-    padding: "10px 12px",
+    padding: "8px 10px",
     boxSizing: "border-box",
   };
-
-  const primaryBtnStyle = (enabled) => ({
-    width: "100%",
-    marginTop: 14,
-    padding: "12px 0",
-    borderRadius: 10,
-    border: "none",
-    background: enabled ? COLORS.fairway : `${COLORS.fairway}66`,
-    color: COLORS.cream,
-    fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-    fontSize: 18,
-    letterSpacing: 1,
-    cursor: enabled ? "pointer" : "not-allowed",
-  });
-
-  const confirmBtnStyle = {
-    width: "100%",
-    marginTop: 14,
-    padding: "12px 0",
-    borderRadius: 10,
-    border: "none",
-    background: COLORS.flag,
-    color: COLORS.cream,
-    fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-    fontSize: 18,
-    letterSpacing: 1,
-    cursor: "pointer",
-  };
-
-  const outlineBtnStyle = {
-    flex: 1,
-    padding: "12px 0",
-    borderRadius: 10,
-    border: `1px solid ${COLORS.creamDim}33`,
-    background: "transparent",
-    color: COLORS.cream,
-    fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-    fontSize: 18,
-    letterSpacing: 1,
-    cursor: "pointer",
-  };
-
-  const flagBtnStyle = {
-    flex: 1,
-    padding: "12px 0",
-    borderRadius: 10,
-    border: "none",
-    background: COLORS.flag,
-    color: COLORS.cream,
-    fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-    fontSize: 18,
-    letterSpacing: 1,
-    cursor: "pointer",
-  };
+  const Seg = ({ value, onChange, options }) => (
+    <div style={{ display: "flex", marginTop: 6, borderRadius: 8, overflow: "hidden", border: `1px solid ${COLORS.creamDim}33` }}>
+      {options.map((o) => (
+        <div
+          key={o.key}
+          onClick={() => onChange(o.key)}
+          style={{
+            flex: 1,
+            textAlign: "center",
+            padding: "8px 4px",
+            fontFamily: SYS_FONT,
+            fontSize: 12,
+            cursor: "pointer",
+            background: value === o.key ? COLORS.fairway : "transparent",
+            color: value === o.key ? COLORS.cream : COLORS.creamDim,
+          }}
+        >
+          {o.label}
+        </div>
+      ))}
+    </div>
+  );
 
   return (
     <div
@@ -23869,376 +23760,138 @@ export function ProfileSetupWizard({ onComplete, initialFirstName = "", initialS
         minHeight: "100vh",
         background: COLORS.turfDark,
         color: COLORS.cream,
-        padding: "40px 16px",
+        padding: "24px 16px 32px",
         boxSizing: "border-box",
         fontFamily: "'Inter', sans-serif",
       }}
     >
       <style>{FONT_IMPORT}</style>
-      <div style={cardStyle}>
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 10, color: COLORS.creamDim, marginBottom: 14 }}>
-          {stepLabel}
-        </div>
+      <div style={{ maxWidth: 420, margin: "0 auto" }}>
+        <Card>
+          <div style={{ fontFamily: SYS_FONT, fontSize: 18, letterSpacing: 0.5 }}>
+            {firstName ? `Hi ${firstName}, a few quick details` : "A few quick details"}
+          </div>
+          <div style={help}>Everything here can be changed later in Settings.</div>
 
-        {step === "handicap" && (
-          <Card>
-            <SectionLabel>{firstName ? `Hi ${firstName}, let's set a few things up` : "What's your handicap?"}</SectionLabel>
-            <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, marginTop: 4 }}>
-              First, what's your handicap? Helps suggest a sensible starting point on the next screen — you can leave this blank.
-            </div>
-            <input
-              type="number"
-              inputMode="decimal"
-              value={handicap}
-              onChange={(e) => setHandicap(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleHandicapNext()}
-              placeholder="e.g. 14"
-              autoFocus
-              style={{
-                width: "100%",
-                marginTop: 10,
-                background: COLORS.turfDark,
-                border: `1px solid ${COLORS.creamDim}33`,
-                borderRadius: 8,
-                color: COLORS.cream,
-                fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                fontSize: 20,
-                padding: "10px 12px",
-                boxSizing: "border-box",
-              }}
-            />
-            <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 10, color: COLORS.creamDim, marginTop: 16 }}>
-              UNITS
-            </div>
-            <div style={{ display: "flex", marginTop: 8, borderRadius: 8, overflow: "hidden", border: `1px solid ${COLORS.creamDim}33` }}>
-              {[
-                { key: "imperial", label: "YARDS" },
-                { key: "metric", label: "METRES" },
-              ].map((u) => (
-                <div
-                  key={u.key}
-                  onClick={() => setUnits(u.key)}
-                  style={{
-                    flex: 1,
-                    textAlign: "center",
-                    padding: "9px 0",
-                    fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                    fontSize: 11,
-                    cursor: "pointer",
-                    background: units === u.key ? COLORS.fairway : "transparent",
-                    color: units === u.key ? COLORS.cream : COLORS.creamDim,
-                  }}
-                >
-                  {u.label}
-                </div>
-              ))}
-            </div>
-            <button onClick={handleHandicapNext} style={primaryBtnStyle(true)}>
-              {handicap.trim() ? "CONTINUE" : "SKIP — I DON'T TRACK ONE"}
-            </button>
-          </Card>
-        )}
+          <div style={label}>HANDICAP (OPTIONAL)</div>
+          <input
+            type="number"
+            inputMode="decimal"
+            value={handicap}
+            onChange={(e) => onHandicapChange(e.target.value)}
+            placeholder="e.g. 14"
+            style={inputStyle}
+          />
 
-        {step === "baseline" && (
-          <Card>
-            <SectionLabel>Choose your strokes gained baseline</SectionLabel>
-            <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 15, color: COLORS.cream, marginTop: 8, lineHeight: 1.5 }}>
-              Every shot you log gets compared to this skill level.
-            </div>
-            <InfoToggle
-              label="What's this?"
-              text="Strokes gained measures each shot against how a player at your chosen level would be expected to do from the same spot. Pick PGA Tour to compare yourself against professionals, or a handicap level to compare against golfers closer to your own game — your numbers will look very different depending on which you pick, but neither is 'more correct,' just a different yardstick."
-            />
-            {handicap.trim() && (
-              <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.sand, marginTop: 10 }}>
-                Based on the handicap you entered, we've suggested {BASELINE_OPTIONS.find((b) => b.key === baseline)?.label} below — tap any option to change it, then confirm.
-              </div>
-            )}
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 6, marginTop: 14 }}>
-              {BASELINE_OPTIONS.map((b) => (
-                <button
-                  key={b.key}
-                  onClick={() => setBaseline(b.key)}
-                  style={{
-                    padding: "9px 2px",
-                    borderRadius: 8,
-                    border: baseline === b.key ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
-                    background: baseline === b.key ? COLORS.fairway : "transparent",
-                    color: baseline === b.key ? COLORS.cream : COLORS.creamDim,
-                    fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                    fontSize: 10,
-                    letterSpacing: 0.3,
-                    cursor: "pointer",
-                  }}
-                >
-                  {b.label}
-                </button>
-              ))}
-            </div>
-            <button onClick={handleBaselineNext} style={confirmBtnStyle}>
-              CONTINUE — {BASELINE_OPTIONS.find((b) => b.key === baseline)?.label}
-            </button>
-          </Card>
-        )}
+          <div style={label}>UNITS</div>
+          <Seg
+            value={units}
+            onChange={setUnits}
+            options={[
+              { key: "imperial", label: "YARDS" },
+              { key: "metric", label: "METRES" },
+            ]}
+          />
 
-        {step === "tracking" && (
-          <Card>
-            <SectionLabel>How do you want to track performance?</SectionLabel>
-            <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 15, color: COLORS.cream, marginTop: 8, lineHeight: 1.5 }}>
-              This decides how your stats are scored across the app.
-            </div>
-            {[
-              {
-                key: "sg",
-                title: "STROKES GAINED",
-                badge: null,
-                desc: "Every shot measured against your chosen baseline. What the app uses today.",
-              },
-              {
-                key: "points",
-                title: "POINTS",
-                badge: "COMING SOON",
-                desc: "A simpler points-based score. Choosing it now just sets your preference for when it launches — you'll use Strokes Gained until then.",
-              },
-            ].map((opt) => (
-              <div
-                key={opt.key}
-                onClick={() => setTrackingMode(opt.key)}
+          <div style={label}>STROKES GAINED BASELINE</div>
+          <div style={help}>Every shot is compared to this skill level. We suggest one from your handicap.</div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 5, marginTop: 8 }}>
+            {BASELINE_OPTIONS.map((b) => (
+              <button
+                key={b.key}
+                onClick={() => {
+                  setBaseline(b.key);
+                  setBaselineTouched(true);
+                }}
                 style={{
-                  border: trackingMode === opt.key ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
-                  background: trackingMode === opt.key ? `${COLORS.fairway}59` : "transparent",
-                  borderRadius: 10,
-                  padding: 14,
-                  marginTop: 10,
+                  padding: "8px 2px",
+                  borderRadius: 8,
+                  border: baseline === b.key ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
+                  background: baseline === b.key ? COLORS.fairway : "transparent",
+                  color: baseline === b.key ? COLORS.cream : COLORS.creamDim,
+                  fontFamily: SYS_FONT,
+                  fontSize: 10,
+                  letterSpacing: 0.3,
                   cursor: "pointer",
                 }}
               >
-                <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 18, letterSpacing: 0.5, color: COLORS.cream, display: "flex", alignItems: "center", gap: 8 }}>
-                  {opt.title}
-                  {opt.badge && (
-                    <span
-                      style={{
-                        fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                        fontSize: 9,
-                        letterSpacing: 0.5,
-                        background: COLORS.sand,
-                        color: COLORS.turfDark,
-                        padding: "2px 7px",
-                        borderRadius: 5,
-                      }}
-                    >
-                      {opt.badge}
-                    </span>
-                  )}
-                </div>
-                <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 12.5, color: COLORS.creamDim, marginTop: 4, lineHeight: 1.4 }}>
-                  {opt.desc}
-                </div>
-              </div>
+                {b.label}
+              </button>
             ))}
-            <button onClick={handleTrackingNext} style={primaryBtnStyle(true)}>
-              CONTINUE
-            </button>
-          </Card>
-        )}
+          </div>
 
-        {step === "device" && (
-          <Card>
-            <SectionLabel>Setup</SectionLabel>
-            <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 15, color: COLORS.cream, marginTop: 8, lineHeight: 1.5 }}>
-              Do you have access to a launch monitor or distance measuring device?
-            </div>
-            <InfoToggle
-              label="What counts?"
-              text="This can also include range tracking facilities such as TopTracer or Trackman Range."
+          <div style={label}>LAUNCH MONITOR OR RANGE TRACKER</div>
+          <div style={help}>Including TopTracer or Trackman Range.</div>
+          <Seg
+            value={device}
+            onChange={setDevice}
+            options={[
+              { key: "yes", label: "YES" },
+              { key: "no", label: "NO" },
+            ]}
+          />
+          {device === "no" && (
+            <>
+              <div style={help}>Without one, how would you like to log each shot?</div>
+              <Seg
+                value={deviceMethod}
+                onChange={setDeviceMethod}
+                options={[
+                  { key: "distance", label: "ENTER A DISTANCE" },
+                  { key: "rating", label: "RATE OUT OF 5" },
+                ]}
+              />
+            </>
+          )}
+
+          <div style={label}>ADD A COACH</div>
+          <Seg
+            value={hasCoach}
+            onChange={setHasCoach}
+            options={[
+              { key: "yes", label: "YES" },
+              { key: "no", label: "NOT NOW" },
+            ]}
+          />
+          {hasCoach === "yes" && (
+            <input
+              value={coachQuery}
+              onChange={(e) => setCoachQuery(e.target.value)}
+              placeholder="Coach's email or invite code"
+              style={inputStyle}
             />
-            <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
-              <button onClick={handleDeviceYes} style={flagBtnStyle}>
-                YES
-              </button>
-              <button onClick={handleDeviceNo} style={outlineBtnStyle}>
-                NO
-              </button>
-            </div>
-          </Card>
-        )}
+          )}
 
-        {step === "device-method" && (
-          <Card>
-            <SectionLabel>No device? No problem</SectionLabel>
-            <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 15, color: COLORS.cream, marginTop: 8, lineHeight: 1.5 }}>
-              Would you still like to enter a distance for each shot (paced off or estimated), or rate
-              your own strike out of 5 instead?
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 14 }}>
-              <button
-                onClick={() => handleDeviceMethod("distance")}
-                style={{
-                  padding: "12px 0",
-                  borderRadius: 10,
-                  border: `1px solid ${COLORS.creamDim}33`,
-                  background: "transparent",
-                  color: COLORS.cream,
-                  fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                  fontSize: 16,
-                  letterSpacing: 1,
-                  cursor: "pointer",
-                }}
-              >
-                ENTER A DISTANCE
-              </button>
-              <button
-                onClick={() => handleDeviceMethod("rating")}
-                style={{
-                  padding: "12px 0",
-                  borderRadius: 10,
-                  border: "none",
-                  background: COLORS.flag,
-                  color: COLORS.cream,
-                  fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                  fontSize: 16,
-                  letterSpacing: 1,
-                  cursor: "pointer",
-                }}
-              >
-                RATE EACH SHOT OUT OF 5
-              </button>
-            </div>
-            <div
-              onClick={() => setStep("device")}
-              style={{
-                textAlign: "center",
-                marginTop: 12,
-                color: COLORS.creamDim,
-                fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                fontSize: 10,
-                cursor: "pointer",
-                textDecoration: "underline",
-                textUnderlineOffset: 3,
-              }}
-            >
-              BACK
-            </div>
-          </Card>
-        )}
+          <div style={label}>MONTHLY PERFORMANCE EMAIL</div>
+          <div style={help}>A short recap of your Range, Short Game and Putting once a month.</div>
+          <Seg
+            value={monthlyEmailOptIn}
+            onChange={setMonthlyEmailOptIn}
+            options={[
+              { key: "yes", label: "YES, SEND IT" },
+              { key: "no", label: "NO THANKS" },
+            ]}
+          />
 
-        {step === "coach" && (
-          <Card>
-            <SectionLabel>Do you have a coach you'd like to add?</SectionLabel>
-            <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 15, color: COLORS.cream, marginTop: 8, lineHeight: 1.5 }}>
-              They'll be able to see your logged sessions and progress.
-            </div>
-            <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
-              <button
-                onClick={() => setHasCoach("yes")}
-                style={hasCoach === "yes" ? flagBtnStyle : outlineBtnStyle}
-              >
-                YES
-              </button>
-              <button onClick={handleCoachNo} style={hasCoach === "no" ? primaryBtnStyle(true) : outlineBtnStyle}>
-                NO
-              </button>
-            </div>
-            {hasCoach === "yes" && (
-              <>
-                <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 10, color: COLORS.creamDim, marginTop: 14 }}>
-                  COACH'S EMAIL OR INVITE CODE
-                </div>
-                <input
-                  value={coachQuery}
-                  onChange={(e) => setCoachQuery(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && handleCoachNext()}
-                  placeholder="coach@email.com"
-                  autoFocus
-                  style={inputStyle}
-                />
-                <button onClick={handleCoachNext} disabled={!coachQuery.trim()} style={primaryBtnStyle(!!coachQuery.trim())}>
-                  CONTINUE
-                </button>
-              </>
-            )}
-            <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 10, color: COLORS.creamDim, marginTop: 12, textAlign: "center", lineHeight: 1.5 }}>
-              You can add or change this anytime in Settings → Coaches.
-            </div>
-          </Card>
-        )}
-
-        {step === "emailopt" && (
-          <Card>
-            <SectionLabel>Want a monthly performance email?</SectionLabel>
-            <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 15, color: COLORS.cream, marginTop: 8, lineHeight: 1.5 }}>
-              Once a month we'll send a short recap of your Range, Short Game and Putting — strengths, trends, and what's worth focusing on.
-            </div>
-            <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
-              <button
-                onClick={() => setMonthlyEmailOptIn("yes")}
-                style={monthlyEmailOptIn === "yes" ? flagBtnStyle : outlineBtnStyle}
-              >
-                YES, SEND IT
-              </button>
-              <button
-                onClick={() => setMonthlyEmailOptIn("no")}
-                style={monthlyEmailOptIn === "no" ? primaryBtnStyle(true) : outlineBtnStyle}
-              >
-                NO THANKS
-              </button>
-            </div>
-            {monthlyEmailOptIn && (
-              <button onClick={handleEmailOptNext} style={primaryBtnStyle(true)}>
-                CONTINUE
-              </button>
-            )}
-          </Card>
-        )}
-
-        {step === "done" && (
-          <Card>
-            <SectionLabel style={{ textAlign: "center" }}>
-              {`YOU'RE ALL SET, ${firstName.trim() ? firstName.trim().toUpperCase() : "PLAYER"}`}
-            </SectionLabel>
-            <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 15, color: COLORS.cream, marginTop: 8, lineHeight: 1.5, textAlign: "center" }}>
-              Here's what we've set up:
-            </div>
-            <div style={{ marginTop: 12 }}>
-              {[
-                ["NAME", `${firstName} ${surname}`.trim()],
-                ["EMAIL", email],
-                ["HANDICAP", handicap.trim() || "Not tracked"],
-                ["SG BASELINE", BASELINE_OPTIONS.find((b) => b.key === baseline)?.label],
-                ["UNITS", units === "imperial" ? "Yards" : "Metres"],
-                ["TRACKING", trackingMode === "sg" ? "Strokes Gained" : "Points (soon)"],
-                ["LAUNCH MONITOR", device === "yes" ? "Yes" : deviceMethod === "distance" ? "No — entering distances" : "No — rating shots out of 5"],
-                ["COACH", hasCoach === "yes" ? coachQuery : "Skipped"],
-                ["MONTHLY EMAIL", monthlyEmailOptIn === "yes" ? "Subscribed" : "Off"],
-              ].map(([k, v]) => (
-                <div
-                  key={k}
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    padding: "9px 0",
-                    borderBottom: `1px solid ${COLORS.creamDim}1f`,
-                    fontSize: 13,
-                  }}
-                >
-                  <span style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", color: COLORS.creamDim, fontSize: 11, letterSpacing: 0.3 }}>
-                    {k}
-                  </span>
-                  <span style={{ fontFamily: "'Inter', sans-serif", color: COLORS.cream, fontWeight: 600, textAlign: "right" }}>
-                    {v}
-                  </span>
-                </div>
-              ))}
-            </div>
-            <button onClick={handleFinish} style={primaryBtnStyle(true)}>
-              ENTER THE PRACTICE APP
-            </button>
-          </Card>
-        )}
-
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 10, color: COLORS.creamDim, marginTop: 12, lineHeight: 1.5 }}>
-          Everything here can be changed later in Settings.
-        </div>
+          <button
+            onClick={handleFinish}
+            style={{
+              width: "100%",
+              marginTop: 20,
+              padding: "12px 0",
+              borderRadius: 10,
+              border: "none",
+              background: COLORS.fairway,
+              color: COLORS.cream,
+              fontFamily: SYS_FONT,
+              fontSize: 16,
+              letterSpacing: 1,
+              cursor: "pointer",
+            }}
+          >
+            ENTER THE PRACTICE APP
+          </button>
+        </Card>
       </div>
     </div>
   );
