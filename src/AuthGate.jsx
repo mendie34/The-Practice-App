@@ -680,7 +680,6 @@ export default function AuthGate() {
         profileId={user.uid}
         profileHandicap={profile ? profile.handicap : null}
       />
-      <InstallBanner />
     </BillingContext.Provider>
   );
 }
