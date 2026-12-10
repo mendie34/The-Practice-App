@@ -135,3 +135,16 @@ wizard → sign-out → sign-in round trip against the live Cloudflare Pages dep
   one-page `ProfileSetupWizard` -> app. Billing off: account -> setup -> app. The Settings "Sample data" buttons were
   removed (Settings keeps a "Clear all practice sessions" row). The coach connection request after checkout waits until
   the profile exists.
+
+## Emails (added 2026-12-10)
+- **`stripe-worker/src/email.js`** — dark app-styled templates: `welcomeEmail`, `cancelEmail`, `monthlyEmail`, plus
+  `summariseMonth`, `unsubToken`, `sendEmail` (Resend HTTP API). Images are hosted by the marketing site at
+  `https://thepracticeapp.co.uk/images/email/` (repo `practice-app-site`).
+- **`stripe-worker/src/index.js`** — sends welcome on `checkout.session.completed` (flag `welcomeEmailSentAt`), cancel when
+  `cancel_at_period_end` turns true (flag `cancelEmailFor`), monthly summaries by cron `*/10 8-11 1 * *` in batches
+  (`MONTHLY_BATCH`, default 5; `users/{uid}.monthlySentFor`). `GET /unsubscribe`, `GET /admin/test-email?key=&type=&to=`.
+- **Sending**: Resend, domain `mail.thepracticeapp.co.uk` (DKIM + 2 CNAMEs in Cloudflare DNS, DNS only). From
+  `hello@mail.thepracticeapp.co.uk`, reply-to info@. Secret is saved in Cloudflare as lowercase `resend_api_key`; the worker
+  accepts either spelling. `ADMIN_KEY` secret enables the test endpoint.
+- Sim: `node stripe-worker/test/sim.mjs` covers the email triggers (45 checks).
+- Note: this file's older sections on Sample data buttons / first-run wizard are out of date (see Billing section).
