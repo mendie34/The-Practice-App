@@ -371,8 +371,70 @@ export function summariseMonth(data, startMs, endMs, prevStartMs) {
     if (run > out.bestStreak) out.bestStreak = run;
   }
   out.everPlayed = [...played];
+  out.perf = { cur: perfFor(data, startMs, endMs), prev: perfFor(data, prevStartMs, startMs) };
   out.areas.sort((a, b) => b.sessions - a.sessions);
   return out;
+}
+
+
+// ---- performance metrics (baseline-free, computed from raw shots so they stay true whatever baseline the player uses) ----
+const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+const stdev = (a) => {
+  if (a.length < 2) return null;
+  const m = mean(a);
+  return Math.sqrt(a.reduce((x, y) => x + (y - m) * (y - m), 0) / (a.length - 1));
+};
+const inRange = (s, a, b) => {
+  const t = new Date(s && s.date).getTime();
+  return isFinite(t) && t >= a && t < b;
+};
+function perfFor(data, a, b) {
+  const range = [], putts = [], chips = [];
+  for (const s of parseList(data["golf:sessions"])) if (inRange(s, a, b) && Array.isArray(s.shots)) range.push(...s.shots);
+  for (const s of parseList(data["putting:sessions"])) if (inRange(s, a, b) && Array.isArray(s.putts)) putts.push(...s.putts);
+  for (const s of parseList(data["shortgame:sessions"])) if (inRange(s, a, b) && Array.isArray(s.shots)) chips.push(...s.shots);
+  const rs = range.filter((x) => x.target > 0 && isFinite(x.diff));
+  const off = range.filter((x) => typeof x.offline === "number");
+  const ps = putts.filter((x) => x.targetFt > 0 && isFinite(x.strokes));
+  const cs = chips.filter((x) => x.target > 0 && isFinite(x.resultFt));
+  return {
+    range: { n: rs.length, missPct: mean(rs.map((x) => (x.diff / x.target) * 100)), missYds: mean(rs.map((x) => x.diff)), offN: off.length, spread: stdev(off.map((x) => x.offline)), bias: mean(off.map((x) => x.offline)) },
+    putting: { n: ps.length, onePutt: ps.length ? (ps.filter((x) => x.strokes === 1).length / ps.length) * 100 : null, avgStrokes: mean(ps.map((x) => x.strokes)) },
+    shortgame: { n: cs.length, prox: mean(cs.map((x) => (Math.max(x.resultFt, 0) / (x.target * 3)) * 100)), avgFt: mean(cs.map((x) => x.resultFt)) },
+  };
+}
+const MIN_N = 5;
+// Builds display rows: [{ label, value, sub, dir: "better"|"worse"|"steady"|null, delta }]
+export function performanceRows(perf) {
+  if (!perf) return [];
+  const { cur, prev } = perf;
+  const rows = [];
+  const cmp = (c, p, lowerBetter, nC, nP) => {
+    if (c == null || p == null || nC < MIN_N || nP < MIN_N || p === 0) return { dir: null };
+    const rel = (c - p) / Math.abs(p);
+    if (Math.abs(rel) < 0.05) return { dir: "steady", rel };
+    const better = lowerBetter ? rel < 0 : rel > 0;
+    return { dir: better ? "better" : "worse", rel };
+  };
+  if (cur.range.n >= MIN_N) {
+    const c = cmp(cur.range.missPct, prev.range.missPct, true, cur.range.n, prev.range.n);
+    rows.push({ key: "range", label: "Distance control", value: `${cur.range.missPct.toFixed(1)}%`, unit: "average miss", sub: `${cur.range.missYds.toFixed(1)} yards from target on average, ${cur.range.n} shots`, prevText: prev.range.n >= MIN_N ? `${prev.range.missPct.toFixed(1)}% last month` : "", ...c });
+  }
+  if (cur.range.offN >= MIN_N && cur.range.spread != null) {
+    const c = cmp(cur.range.spread, prev.range.spread, true, cur.range.offN, prev.range.offN);
+    const b = cur.range.bias;
+    const side = Math.abs(b) >= 1.5 ? `Your misses lean ${b > 0 ? "right" : "left"} by about ${Math.abs(b).toFixed(1)} yards.` : "Your misses are not leaning either way.";
+    rows.push({ key: "disp", label: "Dispersion", value: `${cur.range.spread.toFixed(1)} y`, unit: "left to right spread", sub: side, prevText: prev.range.offN >= MIN_N && prev.range.spread != null ? `${prev.range.spread.toFixed(1)} y last month` : "", ...c });
+  }
+  if (cur.shortgame.n >= MIN_N) {
+    const c = cmp(cur.shortgame.prox, prev.shortgame.prox, true, cur.shortgame.n, prev.shortgame.n);
+    rows.push({ key: "short", label: "Short game", value: `${cur.shortgame.prox.toFixed(0)}%`, unit: "average proximity", sub: `Finishing about ${cur.shortgame.avgFt.toFixed(1)} ft from the hole, as a share of shot distance. ${cur.shortgame.n} shots`, prevText: prev.shortgame.n >= MIN_N ? `${prev.shortgame.prox.toFixed(0)}% last month` : "", ...c });
+  }
+  if (cur.putting.n >= MIN_N) {
+    const c = cmp(cur.putting.onePutt, prev.putting.onePutt, false, cur.putting.n, prev.putting.n);
+    rows.push({ key: "putt", label: "Putting", value: `${cur.putting.onePutt.toFixed(0)}%`, unit: "holed first time", sub: `${cur.putting.avgStrokes.toFixed(2)} strokes per putt attempt, ${cur.putting.n} putts`, prevText: prev.putting.n >= MIN_N ? `${prev.putting.onePutt.toFixed(0)}% last month` : "", ...c });
+  }
+  return rows;
 }
 
 // Returns the UK calendar month before `now`: { startMs, endMs, prevStartMs, label }
@@ -458,6 +520,31 @@ export function monthlyEmail(info) {
        <div style="font-size:13px;line-height:1.5;color:#9a9a94">${esc(c.blurb)}</div>
      </td></tr></table>`).join("");
 
+
+  const perfRows = performanceRows(s.perf);
+  const better = perfRows.filter((r) => r.dir === "better").sort((a, b) => Math.abs(b.rel) - Math.abs(a.rel));
+  const worse = perfRows.filter((r) => r.dir === "worse").sort((a, b) => Math.abs(b.rel) - Math.abs(a.rel));
+  const chip = (r) =>
+    r.dir === "better" ? pill("&#9650; Improving", "#1f3a2d", "#4CAF7D")
+    : r.dir === "worse" ? pill("&#9660; Slipping", "#3a2a28", "#E0655A")
+    : r.dir === "steady" ? pill("Steady", "#33332f", "#D8D6D0") : "";
+  const perfHtml = perfRows.length
+    ? perfRows.map((r) =>
+        `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:10px;background:#262624;border:1px solid #3a3a37;border-radius:12px"><tr><td style="padding:14px 16px">
+           <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+             <td style="font-size:11px;letter-spacing:1.4px;color:#9a9a94;font-weight:700">${esc(r.label).toUpperCase()}</td>
+             <td align="right">${chip(r)}</td></tr></table>
+           <div style="margin:6px 0 2px"><span style="font-size:30px;font-weight:800;color:#F2F0EB">${esc(r.value)}</span> <span style="font-size:13px;color:#9a9a94">${esc(r.unit)}</span></div>
+           <div style="font-size:13px;line-height:1.5;color:#9a9a94">${esc(r.sub)}${r.prevText ? ` <span style="color:#77776f">&middot; ${esc(r.prevText)}</span>` : ""}</div>
+         </td></tr></table>`).join("")
+    : "";
+  const headline = better.length
+    ? `Biggest gain: your <strong style="color:#4CAF7D">${esc(better[0].label.toLowerCase())}</strong>${better[0].prevText ? ` went from ${esc(better[0].prevText.replace(" last month", ""))} to ${esc(better[0].value)}` : ` is at ${esc(better[0].value)}`}. That is practice paying off.`
+    : "";
+  const focus = worse.length
+    ? `Worth a look: <strong style="color:#E0655A">${esc(worse[0].label.toLowerCase())}</strong> slipped from ${esc(worse[0].prevText.replace(" last month", ""))} to ${esc(worse[0].value)}. Two short sessions on it this month is the quickest fix.`
+    : "";
+
   const goal = Math.max(s.sessions + 1, 4);
   const topArea = s.areas[0];
   const maxArea = topArea ? topArea.sessions : 1;
@@ -488,6 +575,14 @@ export function monthlyEmail(info) {
        ${heroBlock}`,
       "26px 24px 8px"
     ),
+    perfRows.length
+      ? section(
+          `${eyebrow("HOW YOU PERFORMED")}
+           ${headline ? p(headline, "margin:0 0 8px;font-size:14px") : ""}${focus ? p(focus, "margin:0 0 10px;font-size:14px") : ""}
+           ${perfHtml}`,
+          "14px 24px 4px"
+        )
+      : "",
     active
       ? section(
           `${eyebrow("YOUR MONTH")}
@@ -544,6 +639,7 @@ export function monthlyEmail(info) {
     s.prevSessions ? (delta > 0 ? `${delta} more than the month before.` : delta < 0 ? `${Math.abs(delta)} fewer than the month before.` : "Same as the month before.") : "",
     ...(s.areas.length ? ["", ...s.areas.map((a) => `${a.name}: ${a.sessions}`)] : []),
     "",
+    ...(perfRows.length ? ["HOW YOU PERFORMED", ...perfRows.map((r) => `${r.label}: ${r.value} ${r.unit}${r.prevText ? ` (${r.prevText})` : ""}${r.dir === "better" ? " - improving" : r.dir === "worse" ? " - slipping" : ""}`), ""] : []),
     `Your ${nextLabel} target: ${goal} sessions.`,
     "",
     "TRY THIS WEEK",
