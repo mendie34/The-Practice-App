@@ -147,4 +147,9 @@ wizard → sign-out → sign-in round trip against the live Cloudflare Pages dep
   `hello@mail.thepracticeapp.co.uk`, reply-to info@. Secret is saved in Cloudflare as lowercase `resend_api_key`; the worker
   accepts either spelling. `ADMIN_KEY` secret enables the test endpoint.
 - Sim: `node stripe-worker/test/sim.mjs` covers the email triggers (45 checks).
+- **Cancel detection**: Stripe API 2026-11-18 sends `cancel_at` with `cancel_at_period_end` false; `isCancelling()` in index.js handles both.
+- **Images**: hero is `hero-phones-v2.jpg`, logo is `logo-v2.png` (the site's `images/logo.jpg` is 160px and blurry; don't use it in emails). Rename on change to bust Gmail's image cache.
+- **Broadcasts**: `waitlistEmail()` / `freeUsersEmail()` are sent via Resend Broadcasts (segments + pasted HTML), not the Worker. Free-users email sent 2026-12-10; waitlist not yet sent.
+- **Service worker**: vite.config.js rewrites the precache `index.html` entry to `/` and sets `navigateFallback: "/"` (fixes Safari "redirections" error after Stripe return).
+- See Project doc `claude/EMAIL_STATUS_2026-12-10.md` for the full status and to-do list.
 - Note: this file's older sections on Sample data buttons / first-run wizard are out of date (see Billing section).
