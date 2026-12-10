@@ -25,6 +25,18 @@ export default defineConfig({
         // Everything the app needs is bundled at build time and all data is local,
         // so a simple cache-everything strategy is enough for full offline use.
         globPatterns: ["**/*.{js,css,html,ico,png,svg}"],
+        // Cloudflare redirects /index.html -> /, and Safari refuses a page the service worker serves from a
+        // redirected response ("response served by service worker has redirections"). Precache "/" itself
+        // (served directly, no redirect) and use it as the navigation fallback.
+        manifestTransforms: [
+          async (entries) => ({
+            manifest: entries.map((e) => (e.url === "index.html" ? { ...e, url: "/" } : e)),
+            warnings: [],
+          }),
+        ],
+        navigateFallback: "/",
+        // So /?checkout=success (return from Stripe) matches the precached page directly.
+        ignoreURLParametersMatching: [/^utm_/, /^fbclid$/, /^checkout$/],
       },
     }),
   ],
