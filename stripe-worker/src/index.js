@@ -341,6 +341,10 @@ function periodEndOf(sub) {
   return t ? t * 1000 : null;
 }
 
+// Stripe's newer API versions mark a cancellation with `cancel_at` (a date) rather than `cancel_at_period_end`.
+const isCancelling = (sub) => !!(sub.cancel_at_period_end || (sub.cancel_at && sub.cancel_at * 1000 > Date.now()));
+const cancelsAtMs = (sub) => (sub.cancel_at ? sub.cancel_at * 1000 : periodEndOf(sub));
+
 async function syncSubscription(env, sub) {
   const uid = (sub.metadata && sub.metadata.uid) || (await uidForCustomer(env, sub.customer));
   if (!uid) return null;
@@ -359,7 +363,7 @@ async function syncSubscription(env, sub) {
     trialUsed: true,
     trialEnd: sub.trial_end ? sub.trial_end * 1000 : null,
     currentPeriodEnd: periodEndOf(sub),
-    cancelAtPeriodEnd: !!sub.cancel_at_period_end,
+    cancelAtPeriodEnd: isCancelling(sub),
     updatedAt: Date.now(),
   });
   return { uid, plan, status: sub.status };
@@ -470,7 +474,7 @@ async function sendWelcomeOnce(env, uid, session, synced) {
 async function sendCancelOnce(env, sub, synced) {
   try {
     if (!env.RESEND_API_KEY || !synced) return;
-    const accessUntil = periodEndOf(sub);
+    const accessUntil = cancelsAtMs(sub);
     const existing = await fsGet(env, `subscriptions/${synced.uid}`);
     if (existing && existing.cancelEmailFor && existing.cancelEmailFor === accessUntil) return;
     const customer = await stripe(env, `/customers/${sub.customer}`);
@@ -628,7 +632,8 @@ async function handleWebhook(request, env) {
       case "customer.subscription.updated": {
         const synced = await syncSubscription(env, obj);
         const prev = event.data.previous_attributes;
-        if (event.type === "customer.subscription.updated" && obj.cancel_at_period_end && prev && prev.cancel_at_period_end === false) {
+        const justCancelled = !!prev && (prev.cancel_at_period_end === false || ("cancel_at" in prev && !prev.cancel_at));
+        if (event.type === "customer.subscription.updated" && isCancelling(obj) && justCancelled) {
           await sendCancelOnce(env, obj, synced);
         }
         break;

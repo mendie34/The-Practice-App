@@ -193,6 +193,19 @@ ok((await r.json()).url === "https://portal.test", "portal session created");
   ok(resendCalls.length === 1 && resendCalls[0].to[0] === "leaver@player.com" && /cancellation is confirmed/i.test(resendCalls[0].subject) && resendCalls[0].html.includes("Hi Lee,"), "cancel email sent when cancellation is set");
   await upd({ cancel_at_period_end: false });
   ok(resendCalls.length === 1, "same cancellation does not email twice");
+  // newer Stripe API versions: cancellation arrives as cancel_at (a date), cancel_at_period_end stays false
+  const c8 = "cus_c8"; stripeObjs.customers[c8] = { id: c8, email: "leaver2@player.com", name: "Ann Other", metadata: { uid: "u8" } };
+  db.set("users/u8", { firstName: typed("Ann") });
+  const sub8 = { id: "sub_c8", customer: c8, status: "trialing", trial_end: 2000000000, cancel_at_period_end: false, cancel_at: Math.floor(Date.now() / 1000) + 86400 * 20, current_period_end: 2000000000, metadata: { uid: "u8", plan: "yearly" }, items: { data: [{ price: { lookup_key: "practice_yearly" } }] } };
+  stripeObjs.subs.sub_c8 = sub8;
+  resendCalls.length = 0;
+  await hookFull("customer.subscription.updated", sub8, { cancellation_details: {} });
+  ok(resendCalls.length === 0, "cancel_at: no email when cancel_at did not just change");
+  await hookFull("customer.subscription.updated", sub8, { cancel_at: null, canceled_at: null, cancellation_details: {} });
+  ok(resendCalls.length === 1 && resendCalls[0].to[0] === "leaver2@player.com", "cancel_at style cancellation sends the cancel email");
+  await hookFull("customer.subscription.updated", sub8, { cancel_at: null });
+  ok(resendCalls.length === 1, "cancel_at: same cancellation does not email twice");
+  for (const k of ["users/u8", "subscriptions/u8"]) db.delete(k); // keep the later monthly batch test unaffected
   delete env.RESEND_API_KEY;
 }
 
