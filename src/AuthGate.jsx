@@ -218,6 +218,7 @@ function AuthScreen({ mode, setMode, onSubmit, submitting, error }) {
           {isSignUp ? "Already have an account? Log in" : "New here? Create an account"}
         </button>
       </form>
+      <InstallBanner inline />
     </div>
   );
 }
@@ -559,10 +560,7 @@ export default function AuthGate() {
 
   if (authState === "signedOut") {
     return (
-      <>
-        <AuthScreen mode={mode} setMode={setMode} onSubmit={handleAuthSubmit} submitting={submitting} error={authError} />
-        <InstallBanner />
-      </>
+      <AuthScreen mode={mode} setMode={setMode} onSubmit={handleAuthSubmit} submitting={submitting} error={authError} />
     );
   }
 

@@ -32,7 +32,7 @@ function snoozed() {
   }
 }
 
-export default function InstallBanner() {
+export default function InstallBanner({ inline = false }) {
   const [promptEvent, setPromptEvent] = useState(null);
   const [hidden, setHidden] = useState(() => isStandalone() || snoozed());
   const [showSteps, setShowSteps] = useState(false);
@@ -81,22 +81,19 @@ export default function InstallBanner() {
   return (
     <div
       style={{
-        position: "fixed",
-        left: 12,
-        right: 12,
-        bottom: "calc(12px + env(safe-area-inset-bottom))",
-        zIndex: 1000,
-        maxWidth: 460,
-        margin: "0 auto",
+        // inline: sits in the page flow (e.g. under the log-in form); otherwise floats at the bottom of the screen
+        ...(inline
+          ? { position: "relative", maxWidth: 420, margin: "16px auto 0", boxSizing: "border-box" }
+          : { position: "fixed", left: 12, right: 12, bottom: "calc(12px + env(safe-area-inset-bottom))", zIndex: 1000, maxWidth: 460, margin: "0 auto" }),
         background: COLORS.turf,
         border: `1px solid ${COLORS.fairway}`,
         borderRadius: 14,
         padding: "12px 14px",
         color: COLORS.cream,
         fontFamily: mono,
-        boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
+        boxShadow: inline ? "none" : "0 8px 24px rgba(0,0,0,0.45)",
       }}
-      role="dialog"
+      role={inline ? "region" : "dialog"}
       aria-label="Install The Practice App"
     >
       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
