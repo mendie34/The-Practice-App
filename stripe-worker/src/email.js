@@ -115,7 +115,7 @@ export function welcomeEmail(info) {
        ${p("Your 30-day free trial has started and everything is unlocked. The Practice App scores every drill like a round, so you can see which shots cost you strokes and prove that you are getting better.")}`,
       "30px 24px 8px"
     ),
-    section(img(`${IMG}/hero-phones.jpg`, "Landing Zone and Pressure Three in The Practice App"), "0 24px 8px"),
+    section(img(`${IMG}/hero-phones-v2.jpg`, "Landing Zone and Pressure Three in The Practice App"), "0 24px 8px"),
     section(
       panel(
         "Your sign-up details",
@@ -610,7 +610,7 @@ export function monthlyEmail(info) {
     ),
     section(
       `${eyebrow("TRY THIS WEEK")}${tryHtml}
-       ${img(`${IMG}/hero-phones.jpg`, "Landing Zone and Pressure Three in The Practice App")}`,
+       ${img(`${IMG}/hero-phones-v2.jpg`, "Landing Zone and Pressure Three in The Practice App")}`,
       "8px 24px 8px"
     ),
     section(
