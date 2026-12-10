@@ -5765,7 +5765,8 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
           "radial-gradient(circle, rgba(255,255,255,0.045) 1.3px, transparent 1.5px), radial-gradient(circle, rgba(255,255,255,0.045) 1.3px, transparent 1.5px)",
         backgroundSize: "20px 20px, 20px 20px",
         backgroundPosition: "0 0, 10px 10px",
-        minHeight: "100vh",
+        minHeight: "100dvh",
+        boxSizing: "border-box",
         color: COLORS.cream,
         display: "flex",
         justifyContent: "center",
@@ -6829,13 +6830,13 @@ function PillOption({ label, active, onClick }) {
       onClick={onClick}
       style={{
         flex: 1,
-        padding: "10px 0",
+        padding: "7px 0",
         borderRadius: 10,
         border: active ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
         background: active ? COLORS.fairway : "transparent",
         color: active ? COLORS.cream : COLORS.creamDim,
         fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-        fontSize: 18,
+        fontSize: 16,
         letterSpacing: 1,
         cursor: "pointer",
         transition: "all 120ms ease",
@@ -7166,8 +7167,8 @@ function NumberField({ label, value, onChange }) {
           borderRadius: 8,
           color: COLORS.cream,
           fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-          fontSize: 20,
-          padding: "6px 10px",
+          fontSize: 18,
+          padding: "4px 10px",
           boxSizing: "border-box",
         }}
       />
@@ -13714,20 +13715,21 @@ function WedgeMatrixSetupScreen({
 
       <Card>
         <SectionLabel>Clubs to test</SectionLabel>
-        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 8 }}>
           {WEDGE_CLUBS.map((c) => (
             <div
               key={c.key}
               onClick={() => onToggleClub(c.key)}
               style={{
-                padding: "10px 14px",
+                padding: "9px 10px",
+                textAlign: "center",
                 borderRadius: 8,
                 border: selectedClubs.includes(c.key) ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
                 background: selectedClubs.includes(c.key) ? COLORS.fairway : "transparent",
                 color: COLORS.cream,
                 fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                fontSize: 15,
-                letterSpacing: 0.5,
+                fontSize: 13,
+                letterSpacing: 0.3,
                 cursor: "pointer",
               }}
             >
@@ -14396,7 +14398,7 @@ function GappingClubSelectionGrid({ selectedClubs, onToggleClub, customClubs, on
                   key={c.key}
                   onClick={() => onToggleClub(c.key)}
                   style={{
-                    padding: "9px 4px",
+                    padding: "6px 4px",
                     borderRadius: 8,
                     border: selectedClubs.includes(c.key) ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
                     background: selectedClubs.includes(c.key) ? COLORS.fairway : "transparent",
@@ -14425,7 +14427,7 @@ function GappingClubSelectionGrid({ selectedClubs, onToggleClub, customClubs, on
                 <div
                   onClick={() => onToggleClub(c.key)}
                   style={{
-                    padding: "9px 12px 9px 4px",
+                    padding: "6px 12px 6px 4px",
                     borderRadius: 8,
                     border: selectedClubs.includes(c.key) ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
                     background: selectedClubs.includes(c.key) ? COLORS.fairway : "transparent",
@@ -14638,8 +14640,7 @@ function GappingSetupScreen({
       <Card>
         <SectionLabel>Clubs to test</SectionLabel>
         <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 10, color: COLORS.creamDim, marginTop: 4, marginBottom: 8 }}>
-          Full swings only, 9 Iron up through Driver (plus 2/3/4 Hybrid). For wedges — and
-          half/three-quarter swings — use the Wedge Matrix instead.
+          Full swings, 9 Iron to Driver (plus hybrids). Wedges and part swings: use the Wedge Matrix.
         </div>
         <GappingClubSelectionGrid
           selectedClubs={selectedClubs}
@@ -15381,7 +15382,7 @@ function CompeteSetupScreen({
         <FriendPicker friends={friends} players={players} onPickFriend={onPickFriend} />
         <div style={{ marginTop: 10 }}>
           {players.map((p, i) => (
-            <div key={i} style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+            <div key={i} style={{ display: "flex", gap: 8, marginBottom: 6 }}>
               <input
                 value={p}
                 onChange={(e) => onUpdatePlayerName(i, e.target.value)}
@@ -15394,7 +15395,7 @@ function CompeteSetupScreen({
                   color: COLORS.cream,
                   fontFamily: "'Inter', sans-serif",
                   fontSize: 14,
-                  padding: "10px 12px",
+                  padding: "7px 10px",
                   boxSizing: "border-box",
                 }}
               />
@@ -15433,7 +15434,7 @@ function CompeteSetupScreen({
         )}
       </Card>
 
-      <Card style={{ marginTop: 10 }}>
+      <Card style={{ marginTop: 8, padding: "10px 14px" }}>
         <SectionLabel>Rounds</SectionLabel>
         <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
           {[5, 10, 15].map((n) => (
@@ -15442,7 +15443,7 @@ function CompeteSetupScreen({
         </div>
       </Card>
 
-      <Card style={{ marginTop: 10 }}>
+      <Card style={{ marginTop: 8, padding: "10px 14px" }}>
         <SectionLabel>Distance window ({unitLabel})</SectionLabel>
         <div style={{ display: "flex", gap: 10, marginTop: 8, alignItems: "center" }}>
           <NumberField
@@ -15464,13 +15465,14 @@ function CompeteSetupScreen({
         )}
       </Card>
 
-      <Card style={{ marginTop: 10 }}>
+      <Card style={{ marginTop: 8, padding: "10px 14px" }}>
         <SectionLabel>How to score each round</SectionLabel>
-        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
+        <div style={{ display: "flex", flexDirection: "row", gap: 8, marginTop: 8 }}>
           <div
             onClick={() => setMode("distance")}
             style={{
-              padding: "12px 14px",
+              flex: 1,
+              padding: "8px 10px",
               borderRadius: 10,
               border: mode === "distance" ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
               background: mode === "distance" ? COLORS.fairway : "transparent",
@@ -15481,14 +15483,14 @@ function CompeteSetupScreen({
               ENTER DISTANCES
             </div>
             <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 10, color: COLORS.creamDim, marginTop: 2 }}>
-              Each player's actual distance is logged — full ranking, points scale with player count
-              (e.g. 3 players: 2/1/0pts).
+              Log each distance. Full ranking, points scale with players.
             </div>
           </div>
           <div
             onClick={() => setMode("closest")}
             style={{
-              padding: "12px 14px",
+              flex: 1,
+              padding: "8px 10px",
               borderRadius: 10,
               border: mode === "closest" ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
               background: mode === "closest" ? COLORS.fairway : "transparent",
@@ -15496,11 +15498,10 @@ function CompeteSetupScreen({
             }}
           >
             <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 16, color: COLORS.cream, letterSpacing: 0.5 }}>
-              JUST PICK CLOSEST
+              PICK CLOSEST
             </div>
             <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 10, color: COLORS.creamDim, marginTop: 2 }}>
-              No distances needed — just tap whoever was closest each round. Flat 1pt to the winner,
-              0 to everyone else (or split it on a tie).
+              Just tap who was closest. 1 pt to the winner.
             </div>
           </div>
         </div>
@@ -15511,8 +15512,8 @@ function CompeteSetupScreen({
         disabled={!canStart}
         style={{
           width: "100%",
-          marginTop: 14,
-          padding: "13px 0",
+          marginTop: 10,
+          padding: "11px 0",
           borderRadius: 12,
           border: "none",
           background: !canStart ? `${COLORS.fairway}66` : COLORS.flag,
@@ -16708,11 +16709,11 @@ const rgPrimaryBtn = {
   cursor: "pointer",
 };
 
-function RgStepper({ value, onMinus, onPlus, width = 120 }) {
+function RgStepper({ value, onMinus, onPlus, width = 120, compact = false }) {
   const b = {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: compact ? 32 : 40,
+    height: compact ? 32 : 40,
+    borderRadius: compact ? 16 : 20,
     border: `1px solid ${COLORS.creamDim}44`,
     background: "transparent",
     color: COLORS.cream,
@@ -16720,11 +16721,11 @@ function RgStepper({ value, onMinus, onPlus, width = 120 }) {
     cursor: "pointer",
   };
   return (
-    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 14 }}>
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: compact ? 8 : 14 }}>
       <button onClick={onMinus} style={b}>
         −
       </button>
-      <div style={{ fontFamily: DISP_FONT, fontSize: 24, minWidth: width, textAlign: "center" }}>{value}</div>
+      <div style={{ fontFamily: DISP_FONT, fontSize: compact ? 20 : 24, minWidth: width, textAlign: "center" }}>{value}</div>
       <button onClick={onPlus} style={b}>
         +
       </button>
@@ -17267,7 +17268,20 @@ function RangeGameAnalysisBody({ kind, units }) {
 
 // ---------- Landing Zone (Short Game) ----------
 
-function LandingZoneDiagram({ w, n, edgeText, highlight, units }) {
+function LzRow({ label, children, last }) {
+  return (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "6px 0", borderBottom: last ? "none" : `1px solid ${COLORS.creamDim}1a` }}>
+      <div style={{ fontFamily: DISP_FONT, fontSize: 11, letterSpacing: 1, color: COLORS.creamDim }}>{label}</div>
+      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>{children}</div>
+    </div>
+  );
+}
+
+function lzChip(on) {
+  return { ...rgChipStyle(on), flex: "none", padding: "6px 12px", fontSize: 12 };
+}
+
+function LandingZoneDiagram({ w, n, edgeText, highlight, units, maxH }) {
   const unit = longUnitLabel(units);
   const total = n * w;
   const Y = Math.min(34, 190 / total);
@@ -17292,7 +17306,7 @@ function LandingZoneDiagram({ w, n, edgeText, highlight, units }) {
   }
   const yc = highlight ? edge - (highlight - 0.5) * w * Y : 0;
   return (
-    <svg viewBox="0 0 320 270" width="100%" style={{ display: "block" }}>
+    <svg viewBox="0 0 320 270" width="100%" style={{ display: "block", maxHeight: maxH, margin: "0 auto" }}>
       <rect width="320" height={edge} fill="#2d6a4f" />
       <rect y={edge} width="320" height={270 - edge} fill="#3d5a3a" />
       <rect y={edge} width="320" height="8" fill="#4f7d4a" />
@@ -17405,61 +17419,38 @@ function LandingZoneScreen({ units }) {
     return (
       <div>
         <RgHeader title="LANDING ZONE" subtitle="Move your landing spot between zones" />
-        <Card style={{ marginBottom: 12 }}>
-          <LandingZoneDiagram w={w} n={n} edgeText={`${edgeDisp} ${unit}`} highlight={0} units={units} />
+        <Card style={{ marginBottom: 10, padding: "8px 12px" }}>
+          <LandingZoneDiagram w={w} n={n} edgeText={`${edgeDisp} ${unit}`} highlight={0} units={units} maxH={150} />
         </Card>
-        <Card style={{ marginBottom: 12 }}>
-          <SectionLabel>ZONE WIDTH</SectionLabel>
-          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+        <Card style={{ marginBottom: 10, padding: "10px 12px" }}>
+          <LzRow label="ZONE WIDTH">
             {[1, 2, 3].map((x) => (
-              <button key={x} onClick={() => setW(x)} style={rgChipStyle(w === x)}>
+              <button key={x} onClick={() => setW(x)} style={lzChip(w === x)}>
                 {fmt1(ydsToUnit(x, units))} {unit}
-                <div style={{ fontSize: 9, opacity: 0.8, marginTop: 2 }}>{x === 1 ? "Hardest" : x === 3 ? "Easiest" : " "}</div>
               </button>
             ))}
-          </div>
-        </Card>
-        <Card style={{ marginBottom: 12 }}>
-          <SectionLabel>NUMBER OF ZONES</SectionLabel>
-          <div style={{ marginTop: 10 }}>
-            <RgStepper value={n} width={60} onMinus={() => setN(Math.max(2, n - 1))} onPlus={() => setN(Math.min(5, n + 1))} />
-          </div>
-          <div style={{ fontFamily: DISP_FONT, fontSize: 11, color: COLORS.creamDim, textAlign: "center", marginTop: 8 }}>
-            {n} zones × {fmt1(ydsToUnit(w, units))} {unit} = {fmt1(ydsToUnit(n * w, units))} {unit} deep from the edge of the green
-          </div>
-        </Card>
-        <Card style={{ marginBottom: 12 }}>
-          <SectionLabel>CALLING ORDER</SectionLabel>
-          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-            <button onClick={() => setOrder("random")} style={rgChipStyle(order === "random")}>
-              Random
-              <div style={{ fontSize: 9, opacity: 0.8, marginTop: 2 }}>Never the same twice</div>
-            </button>
-            <button onClick={() => setOrder("ladder")} style={rgChipStyle(order === "ladder")}>
-              Ladder
-              <div style={{ fontSize: 9, opacity: 0.8, marginTop: 2 }}>Up, then back down</div>
-            </button>
-          </div>
-        </Card>
-        <Card style={{ marginBottom: 12 }}>
-          <SectionLabel>CARRY TO THE EDGE OF THE GREEN ({unit.toUpperCase()})</SectionLabel>
-          <div style={{ marginTop: 10 }}>
-            <RgStepper value={edgeDisp} width={60} onMinus={() => setEdgeDisp(Math.max(3, edgeDisp - 1))} onPlus={() => setEdgeDisp(Math.min(40, edgeDisp + 1))} />
-          </div>
-          <div style={{ fontFamily: DISP_FONT, fontSize: 11, color: COLORS.creamDim, textAlign: "center", marginTop: 8 }}>
-            Stay in one spot. Change the landing spot with loft, swing length or club.
-          </div>
-        </Card>
-        <Card style={{ marginBottom: 14 }}>
-          <SectionLabel>NUMBER OF SHOTS</SectionLabel>
-          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+          </LzRow>
+          <LzRow label="ZONES">
+            <RgStepper value={n} width={36} compact onMinus={() => setN(Math.max(2, n - 1))} onPlus={() => setN(Math.min(5, n + 1))} />
+          </LzRow>
+          <LzRow label="ORDER">
+            <button onClick={() => setOrder("random")} style={lzChip(order === "random")}>Random</button>
+            <button onClick={() => setOrder("ladder")} style={lzChip(order === "ladder")}>Ladder</button>
+          </LzRow>
+          <LzRow label={`CARRY TO EDGE (${unit.toUpperCase()})`}>
+            <RgStepper value={edgeDisp} width={36} compact onMinus={() => setEdgeDisp(Math.max(3, edgeDisp - 1))} onPlus={() => setEdgeDisp(Math.min(40, edgeDisp + 1))} />
+          </LzRow>
+          <LzRow label="SHOTS" last>
             {[10, 20].map((x) => (
-              <button key={x} onClick={() => setCount(x)} style={rgChipStyle(count === x)}>
+              <button key={x} onClick={() => setCount(x)} style={lzChip(count === x)}>
                 {x}
               </button>
             ))}
-          </div>
+          </LzRow>
         </Card>
+        <div style={{ fontFamily: DISP_FONT, fontSize: 11, color: COLORS.creamDim, textAlign: "center", margin: "0 0 10px" }}>
+          {n} zones × {fmt1(ydsToUnit(w, units))} {unit} = {fmt1(ydsToUnit(n * w, units))} {unit} deep. Stay in one spot and change the landing spot with loft or swing length.
+        </div>
         <button onClick={start} style={rgPrimaryBtn}>
           START
         </button>
@@ -17533,25 +17524,25 @@ function LandingZoneScreen({ units }) {
           EXIT
         </button>
       </div>
-      <Card style={{ marginBottom: 10, textAlign: "center" }}>
+      <Card style={{ marginBottom: 8, textAlign: "center", padding: "8px 12px" }}>
         <div style={{ fontFamily: DISP_FONT, fontSize: 11, letterSpacing: 1.5, color: COLORS.sand }}>LAND IT IN</div>
-        <div style={{ fontFamily: DISP_FONT, fontSize: 52, lineHeight: 1.05, color: COLORS.flag }}>ZONE {target}</div>
+        <div style={{ fontFamily: DISP_FONT, fontSize: 40, lineHeight: 1.05, color: COLORS.flag }}>ZONE {target}</div>
         <div style={{ fontFamily: DISP_FONT, fontSize: 14, color: COLORS.cream }}>
           {ydsToUnitRound(lo, units)} to {ydsToUnitRound(hi, units)} {unit} total carry
         </div>
-        <div style={{ display: "inline-block", marginTop: 8, fontFamily: DISP_FONT, fontSize: 11, letterSpacing: 1, padding: "3px 10px", borderRadius: 14, border: `1px solid ${COLORS.creamDim}44` }}>{move}</div>
+        <div style={{ display: "inline-block", marginTop: 4, fontFamily: DISP_FONT, fontSize: 11, letterSpacing: 1, padding: "2px 10px", borderRadius: 14, border: `1px solid ${COLORS.creamDim}44` }}>{move}</div>
       </Card>
-      <Card style={{ marginBottom: 10 }}>
-        <LandingZoneDiagram w={run.w} n={run.n} edgeText={`${ydsToUnitRound(run.edge, units)} ${unit}`} highlight={target} units={units} />
+      <Card style={{ marginBottom: 8, padding: "6px 12px" }}>
+        <LandingZoneDiagram w={run.w} n={run.n} edgeText={`${ydsToUnitRound(run.edge, units)} ${unit}`} highlight={target} units={units} maxH={135} />
       </Card>
-      <div style={{ textAlign: "center", fontFamily: DISP_FONT, fontSize: 11, letterSpacing: 1.5, color: COLORS.creamDim, marginBottom: 8 }}>WHERE DID IT FIRST LAND?</div>
+      <div style={{ textAlign: "center", fontFamily: DISP_FONT, fontSize: 11, letterSpacing: 1.5, color: COLORS.creamDim, marginBottom: 6 }}>WHERE DID IT FIRST LAND?</div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
         {opts.map((o) => (
           <button
             key={o.l}
             onClick={() => log(o.l)}
             style={{
-              padding: "14px 4px",
+              padding: "9px 4px",
               borderRadius: 10,
               border: o.miss ? `1px solid ${COLORS.flag}` : `1px solid ${COLORS.fairway}`,
               background: "transparent",
@@ -17575,7 +17566,7 @@ function LandingZoneScreen({ units }) {
           Finish round now
         </button>
       </div>
-      <Card style={{ marginTop: 10 }}>
+      <Card style={{ marginTop: 8, padding: "8px 12px" }}>
         <RedGreenBar left={c.s} mid={c.h} right={c.l} labels={["SHORT", "ZONE HIT", "LONG"]} compact />
       </Card>
     </div>
@@ -17762,21 +17753,24 @@ function ChooseTile({ o, onSelect }) {
       onClick={() => onSelect(o)}
       style={{
         position: "relative",
+        display: "flex",
+        alignItems: "center",
+        gap: 12,
         borderRadius: 14,
-        padding: 14,
+        padding: "10px 12px",
         boxSizing: "border-box",
         cursor: "pointer",
         border: `1px solid ${COLORS.creamDim}22`,
         background: `${COLORS.turf}66`,
       }}
     >
-      <div style={{ width: 36, height: 36, borderRadius: 10, background: `${COLORS.fairway}26`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+      <div style={{ width: 36, height: 36, flexShrink: 0, borderRadius: 10, background: `${COLORS.fairway}26`, display: "flex", alignItems: "center", justifyContent: "center" }}>
         <o.Icon />
       </div>
       {o.isNew && (
-        <div style={{ position: "absolute", top: 12, right: 12, background: COLORS.flag, color: COLORS.cream, fontFamily: DISP_FONT, fontSize: 9, letterSpacing: 1.2, padding: "2px 7px", borderRadius: 4 }}>NEW</div>
+        <div style={{ position: "absolute", top: 10, right: 10, background: COLORS.flag, color: COLORS.cream, fontFamily: DISP_FONT, fontSize: 9, letterSpacing: 1.2, padding: "2px 7px", borderRadius: 4 }}>NEW</div>
       )}
-      <div style={{ marginTop: 10 }}>
+      <div style={{ minWidth: 0 }}>
         <div style={{ fontFamily: DISP_FONT, fontWeight: 700, fontSize: 18, letterSpacing: 0.5, lineHeight: 1.1, color: COLORS.cream }}>{o.label}</div>
         <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, marginTop: 3 }}>{o.subtitle}</div>
         {o.meta && count != null && (
@@ -17789,7 +17783,7 @@ function ChooseTile({ o, onSelect }) {
 
 function ChooseTileList({ options, onSelect }) {
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       {options.map((o) => (
         <ChooseTile key={o.key} o={o} onSelect={onSelect} />
       ))}
@@ -18846,12 +18840,12 @@ function ShortGameCompeteSetupScreen({
         </div>
       </div>
 
-      <Card>
+      <Card style={{ padding: "8px 14px" }}>
         <SectionLabel>Players</SectionLabel>
         <FriendPicker friends={friends} players={players} onPickFriend={onPickFriend} />
         <div style={{ marginTop: 10 }}>
           {players.map((p, i) => (
-            <div key={i} style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+            <div key={i} style={{ display: "flex", gap: 8, marginBottom: 6 }}>
               <input
                 value={p}
                 onChange={(e) => onUpdatePlayerName(i, e.target.value)}
@@ -18864,7 +18858,7 @@ function ShortGameCompeteSetupScreen({
                   color: COLORS.cream,
                   fontFamily: "'Inter', sans-serif",
                   fontSize: 14,
-                  padding: "10px 12px",
+                  padding: "7px 10px",
                   boxSizing: "border-box",
                 }}
               />
@@ -18889,7 +18883,7 @@ function ShortGameCompeteSetupScreen({
         )}
       </Card>
 
-      <Card style={{ marginTop: 10 }}>
+      <Card style={{ marginTop: 6, padding: "8px 14px" }}>
         <SectionLabel>Rounds</SectionLabel>
         <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
           {[9, 18, 27].map((n) => (
@@ -18898,7 +18892,7 @@ function ShortGameCompeteSetupScreen({
         </div>
       </Card>
 
-      <Card style={{ marginTop: 10 }}>
+      <Card style={{ marginTop: 6, padding: "8px 14px" }}>
         <SectionLabel>
           Distance window ({unitLabel}, {ydsToUnitRound(5, units)}-{ydsToUnitRound(40, units)})
         </SectionLabel>
@@ -18908,14 +18902,14 @@ function ShortGameCompeteSetupScreen({
           <NumberField label="MAX" value={ydsToUnitRound(maxYds, units)} onChange={(v) => setMaxYds(unitToYdsRound(v, units))} />
         </div>
         {(minYds < 5 || maxYds > 40 || minYds >= maxYds) && (
-          <div style={{ color: COLORS.flag, fontSize: 11, marginTop: 8, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" }}>
+          <div style={{ color: COLORS.flag, fontSize: 11, marginTop: 4, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" }}>
             Keep it between {ydsToUnitRound(5, units)} and {ydsToUnitRound(40, units)}
             {unitLabel}, with max greater than min.
           </div>
         )}
       </Card>
 
-      <Card style={{ marginTop: 10 }}>
+      <Card style={{ marginTop: 6, padding: "8px 14px" }}>
         <SectionLabel>Lies to include</SectionLabel>
         <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
           <LieToggle lie="fairway" active={lies.includes("fairway")} onClick={() => onToggleLie("fairway")} />
@@ -18923,19 +18917,20 @@ function ShortGameCompeteSetupScreen({
           <LieToggle lie="bunker" active={lies.includes("bunker")} onClick={() => onToggleLie("bunker")} />
         </div>
         {lies.length === 0 && (
-          <div style={{ color: COLORS.flag, fontSize: 11, marginTop: 8, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" }}>
+          <div style={{ color: COLORS.flag, fontSize: 11, marginTop: 4, fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" }}>
             Select at least one lie.
           </div>
         )}
       </Card>
 
-      <Card style={{ marginTop: 10 }}>
+      <Card style={{ marginTop: 6, padding: "8px 14px" }}>
         <SectionLabel>How to score each round</SectionLabel>
-        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
+        <div style={{ display: "flex", flexDirection: "row", gap: 8, marginTop: 8 }}>
           <div
             onClick={() => setMode("distance")}
             style={{
-              padding: "12px 14px",
+              flex: 1,
+              padding: "8px 10px",
               borderRadius: 10,
               border: mode === "distance" ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
               background: mode === "distance" ? COLORS.fairway : "transparent",
@@ -18944,22 +18939,23 @@ function ShortGameCompeteSetupScreen({
           >
             <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 16, color: COLORS.cream, letterSpacing: 0.5 }}>ENTER DISTANCES</div>
             <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 10, color: COLORS.creamDim, marginTop: 2 }}>
-              Each player's finishing distance from the hole is logged — full ranking, points scale with player count.
+              Log each distance. Full ranking, points scale with players.
             </div>
           </div>
           <div
             onClick={() => setMode("closest")}
             style={{
-              padding: "12px 14px",
+              flex: 1,
+              padding: "8px 10px",
               borderRadius: 10,
               border: mode === "closest" ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
               background: mode === "closest" ? COLORS.fairway : "transparent",
               cursor: "pointer",
             }}
           >
-            <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 16, color: COLORS.cream, letterSpacing: 0.5 }}>JUST PICK CLOSEST</div>
+            <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 16, color: COLORS.cream, letterSpacing: 0.5 }}>PICK CLOSEST</div>
             <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 10, color: COLORS.creamDim, marginTop: 2 }}>
-              No distances needed — tap whoever finished closest. Flat 1pt to the winner, 0 to everyone else (or split it on a tie).
+              Just tap who finished closest. 1 pt to the winner.
             </div>
           </div>
         </div>
@@ -18970,8 +18966,8 @@ function ShortGameCompeteSetupScreen({
         disabled={!canStart}
         style={{
           width: "100%",
-          marginTop: 14,
-          padding: "13px 0",
+          marginTop: 10,
+          padding: "11px 0",
           borderRadius: 12,
           border: "none",
           background: !canStart ? `${COLORS.fairway}66` : COLORS.flag,
@@ -19455,7 +19451,7 @@ function PuttingCompeteSetupScreen({
         <FriendPicker friends={friends} players={players} onPickFriend={onPickFriend} />
         <div style={{ marginTop: 10 }}>
           {players.map((p, i) => (
-            <div key={i} style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+            <div key={i} style={{ display: "flex", gap: 8, marginBottom: 6 }}>
               <input
                 value={p}
                 onChange={(e) => onUpdatePlayerName(i, e.target.value)}
@@ -19468,7 +19464,7 @@ function PuttingCompeteSetupScreen({
                   color: COLORS.cream,
                   fontFamily: "'Inter', sans-serif",
                   fontSize: 14,
-                  padding: "10px 12px",
+                  padding: "7px 10px",
                   boxSizing: "border-box",
                 }}
               />
@@ -19493,7 +19489,7 @@ function PuttingCompeteSetupScreen({
         )}
       </Card>
 
-      <Card style={{ marginTop: 10 }}>
+      <Card style={{ marginTop: 8, padding: "10px 14px" }}>
         <SectionLabel>Holes</SectionLabel>
         <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
           {[9, 18, 27].map((n) => (
@@ -19502,7 +19498,7 @@ function PuttingCompeteSetupScreen({
         </div>
       </Card>
 
-      <Card style={{ marginTop: 10 }}>
+      <Card style={{ marginTop: 8, padding: "10px 14px" }}>
         <SectionLabel>
           Distance window ({unitLabel}, {ftToUnitRound(3, units)}
           {unitLabel} min)
@@ -19531,8 +19527,8 @@ function PuttingCompeteSetupScreen({
         disabled={!canStart}
         style={{
           width: "100%",
-          marginTop: 14,
-          padding: "13px 0",
+          marginTop: 10,
+          padding: "11px 0",
           borderRadius: 12,
           border: "none",
           background: !canStart ? `${COLORS.fairway}66` : COLORS.flag,
@@ -19972,7 +19968,7 @@ function LieToggle({ lie, active, onClick }) {
       onClick={onClick}
       style={{
         flex: 1,
-        padding: "10px 0",
+        padding: "7px 0",
         borderRadius: 10,
         border: active ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
         background: active ? COLORS.fairway : "transparent",
@@ -19994,7 +19990,7 @@ function ClubToggle({ club, active, onClick }) {
       onClick={onClick}
       style={{
         flex: 1,
-        padding: "10px 2px",
+        padding: "6px 2px",
         borderRadius: 10,
         border: active ? `2px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
         background: active ? COLORS.fairway : "transparent",
