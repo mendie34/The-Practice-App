@@ -6,12 +6,16 @@
 //   POST /webhook                                            Stripe webhook (signature verified)
 //   GET  /admin/payable?key=...                              referral fees ready to pay (needs ADMIN_KEY)
 //   POST /admin/mark-paid {key, playerIds:[...]}             marks fees as paid after you send the transfer
+//   GET  /unsubscribe?u=...&t=...                           one-click unsubscribe from monthly summaries
+//   GET  /admin/test-email?key=...&type=welcome|cancel|monthly&to=...   sends a sample email (needs ADMIN_KEY)
 //   GET  /health
 // All player endpoints need a Firebase ID token: "Authorization: Bearer <idToken>".
 //
 // Data written to Firestore (only this Worker writes them; see firestore.rules.billing):
 //   subscriptions/{uid}   status, plan, trial/period dates, Stripe ids
 //   referrals/{playerUid} coach referral ledger (one per player, ever)
+
+import { welcomeEmail, cancelEmail, monthlyEmail, summariseMonth, lastMonthRange, unsubToken, sendEmail, SUMMARY_KEYS } from "./email.js";
 
 const DAY = 86400000;
 const enc = new TextEncoder();
@@ -438,6 +442,169 @@ async function onSubscriptionEnded(env, sub) {
   if (!isYearly(ref.plan) && ref.paidCount < 6) return voidReferral(env, s.uid, "cancelled_before_6th_payment");
 }
 
+// Welcome email, sent once per account when the free trial starts. Never lets an email problem fail the
+// webhook (Stripe would retry and we could send twice): errors are logged and swallowed.
+async function sendWelcomeOnce(env, uid, session, synced) {
+  try {
+    if (!env.RESEND_API_KEY) return;
+    const email = session.customer_details && session.customer_details.email;
+    if (!email) return;
+    const existing = await fsGet(env, `subscriptions/${uid}`);
+    if (existing && existing.welcomeEmailSentAt) return;
+    const sub = session.subscription ? await stripe(env, `/subscriptions/${session.subscription}`) : null;
+    const fullName = (session.customer_details && session.customer_details.name) || "";
+    const msg = welcomeEmail({
+      firstName: fullName.split(" ")[0],
+      email,
+      plan: (synced && synced.plan) || (session.metadata && session.metadata.plan),
+      trialEnd: sub && sub.trial_end ? sub.trial_end * 1000 : null,
+    });
+    if (await sendEmail(env, { to: email, ...msg })) await fsSet(env, `subscriptions/${uid}`, { welcomeEmailSentAt: Date.now() });
+  } catch (e) {
+    console.error("welcome email failed:", String(e && e.message ? e.message : e));
+  }
+}
+
+// Cancellation email: sent when someone sets their subscription to cancel (they still have access until the
+// period ends, which is when we can still win them back). Once per cancelled period.
+async function sendCancelOnce(env, sub, synced) {
+  try {
+    if (!env.RESEND_API_KEY || !synced) return;
+    const accessUntil = periodEndOf(sub);
+    const existing = await fsGet(env, `subscriptions/${synced.uid}`);
+    if (existing && existing.cancelEmailFor && existing.cancelEmailFor === accessUntil) return;
+    const customer = await stripe(env, `/customers/${sub.customer}`);
+    if (!customer || !customer.email) return;
+    const profile = await fsGet(env, `users/${synced.uid}`);
+    const msg = cancelEmail({
+      firstName: (profile && profile.firstName) || (customer.name || "").split(" ")[0],
+      email: customer.email,
+      plan: synced.plan,
+      accessUntil,
+      inTrial: sub.status === "trialing",
+    });
+    if (await sendEmail(env, { to: customer.email, ...msg })) await fsSet(env, `subscriptions/${synced.uid}`, { cancelEmailFor: accessUntil });
+  } catch (e) {
+    console.error("cancel email failed:", String(e && e.message ? e.message : e));
+  }
+}
+
+// ---------- monthly summary ----------
+const ACCESS_STATUSES = ["trialing", "active", "past_due"];
+const docName = (env, path) => `projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/${path}`;
+
+async function fsList(env, collection, pageSize, pageToken) {
+  const q = `pageSize=${pageSize}` + (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : "");
+  const r = await fetch(`${fsBase(env)}/${collection}?${q}`, { headers: { Authorization: "Bearer " + (await googleAccessToken(env)) } });
+  if (!r.ok) throw new Error(`Firestore list ${collection}: ${r.status}`);
+  const d = await r.json();
+  return {
+    docs: (d.documents || []).map((x) => ({ id: x.name.split("/").pop(), data: Object.fromEntries(Object.entries(x.fields || {}).map(([k, v]) => [k, fromFs(v)])) })),
+    next: d.nextPageToken || null,
+  };
+}
+
+// One request for many documents. Returns { path: fields|null }.
+async function fsBatchGet(env, paths) {
+  const r = await fetch(`${fsBase(env)}:batchGet`, {
+    method: "POST",
+    headers: { Authorization: "Bearer " + (await googleAccessToken(env)), "content-type": "application/json" },
+    body: JSON.stringify({ documents: paths.map((p) => docName(env, p)) }),
+  });
+  if (!r.ok) throw new Error(`Firestore batchGet: ${r.status}`);
+  const out = Object.fromEntries(paths.map((p) => [p, null]));
+  for (const row of await r.json()) {
+    if (!row.found) continue;
+    const path = row.found.name.split("/documents/")[1];
+    out[path] = Object.fromEntries(Object.entries(row.found.fields || {}).map(([k, v]) => [k, fromFs(v)]));
+  }
+  return out;
+}
+
+function unsubSecret(env) {
+  return env.EMAIL_SECRET || env.STRIPE_WEBHOOK_SECRET;
+}
+async function unsubUrl(env, uid) {
+  return `${env.BILLING_ORIGIN || "https://the-practice-app-billing.mendie34.workers.dev"}/unsubscribe?u=${encodeURIComponent(uid)}&t=${await unsubToken(unsubSecret(env), uid)}`;
+}
+
+// Builds and sends one person's summary. Returns "sent" | "skipped".
+async function summariseAndSend(env, uid, user, month) {
+  const email = (user.email || "").trim();
+  if (!email || user.emailMonthly === false) return "skipped";
+  const paths = [`subscriptions/${uid}`, `freeAccess/${email.toLowerCase()}`, ...SUMMARY_KEYS.map((k) => `users/${uid}/appData/${k}`)];
+  const got = await fsBatchGet(env, paths);
+  const sub = got[paths[0]];
+  const hasAccess = (sub && ACCESS_STATUSES.includes(sub.status)) || !!got[paths[1]];
+  if (!hasAccess) return "skipped";
+  const data = {};
+  SUMMARY_KEYS.forEach((k) => {
+    const d = got[`users/${uid}/appData/${k}`];
+    if (d && d.value) data[k] = d.value;
+  });
+  const stats = summariseMonth(data, month.startMs, month.endMs, month.prevStartMs);
+  const url = await unsubUrl(env, uid);
+  const msg = monthlyEmail({ firstName: user.firstName, email, month: month.label, stats, unsubUrl: url });
+  const sent = await sendEmail(env, { to: email, ...msg, headers: { "List-Unsubscribe": `<${url}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } });
+  return sent ? "sent" : "skipped";
+}
+
+// Runs on the 1st of the month in small batches (the cron fires every 10 minutes that morning). Each person is
+// marked with the month once handled, so a rerun never double-sends.
+async function sendMonthlySummaries(env, now = new Date()) {
+  if (!env.RESEND_API_KEY) return { processed: 0, sent: 0 };
+  const month = lastMonthRange(now);
+  const limit = Number(env.MONTHLY_BATCH || 5);
+  let processed = 0, sent = 0, token = null;
+  do {
+    const page = await fsList(env, "users", 300, token);
+    for (const u of page.docs) {
+      if (processed >= limit) return { processed, sent };
+      if (u.data.monthlySentFor === month.key) continue;
+      let result = "skipped";
+      try {
+        result = await summariseAndSend(env, u.id, u.data, month);
+      } catch (e) {
+        console.error("monthly summary failed for a user:", String(e && e.message ? e.message : e));
+        continue; // leave unmarked so the next run retries
+      }
+      await fsSet(env, `users/${u.id}`, { monthlySentFor: month.key });
+      processed++;
+      if (result === "sent") sent++;
+    }
+    token = page.next;
+  } while (token);
+  return { processed, sent };
+}
+
+async function handleUnsubscribe(request, env) {
+  const u = new URL(request.url);
+  const uid = u.searchParams.get("u") || "", t = u.searchParams.get("t") || "";
+  const page = (title, msg) => new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><body style="font-family:system-ui,sans-serif;background:#1C1C1A;color:#F2F0EB;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0"><div style="max-width:420px;padding:24px;text-align:center"><h1 style="font-size:22px">${title}</h1><p style="color:#9a9a94;line-height:1.5">${msg}</p><p><a style="color:#4CAF7D" href="https://app.thepracticeapp.co.uk/">Open The Practice App</a></p></div></body>`, { headers: { "content-type": "text/html; charset=utf-8" } });
+  if (!uid || !t || !timingSafeEqual(t, await unsubToken(unsubSecret(env), uid))) return page("That link did not work", "Please email info@thepracticeapp.co.uk and we will unsubscribe you.");
+  await fsSet(env, `users/${uid}`, { emailMonthly: false });
+  return page("You are unsubscribed", "You will not get monthly summary emails any more. Account and billing emails will still reach you.");
+}
+
+// Sends a sample of one email so you can check it end to end (needs ADMIN_KEY).
+async function handleAdminTestEmail(request, env) {
+  const u = new URL(request.url);
+  requireAdmin(env, u.searchParams.get("key"));
+  const to = u.searchParams.get("to"), type = u.searchParams.get("type") || "welcome";
+  if (!to) throw new HttpError(400, "Missing to");
+  const now = Date.now();
+  let msg;
+  if (type === "welcome") msg = welcomeEmail({ firstName: "Sam", email: to, plan: "yearly", trialEnd: now + 30 * DAY });
+  else if (type === "cancel") msg = cancelEmail({ firstName: "Sam", email: to, plan: "yearly", accessUntil: now + 20 * DAY, inTrial: true });
+  else if (type === "monthly") {
+    const m = lastMonthRange(new Date());
+    msg = monthlyEmail({ firstName: "Sam", email: to, month: m.label, stats: { sessions: 9, days: 6, shots: 214, prevSessions: 5, areas: [{ name: "Range", sessions: 5 }, { name: "Putting", sessions: 3 }, { name: "Short game", sessions: 1 }] }, unsubUrl: SITE_FALLBACK_UNSUB });
+  } else throw new HttpError(400, "type must be welcome, cancel or monthly");
+  const sent = await sendEmail(env, { to, ...msg });
+  return json({ sent, type });
+}
+const SITE_FALLBACK_UNSUB = "https://thepracticeapp.co.uk/";
+
 async function handleWebhook(request, env) {
   const raw = await request.text();
   const ok = await verifyStripeSignature(raw, request.headers.get("Stripe-Signature"), env.STRIPE_WEBHOOK_SECRET);
@@ -451,14 +618,21 @@ async function handleWebhook(request, env) {
         if (uid && obj.mode === "subscription") {
           await fsSet(env, `subscriptions/${uid}`, { uid, customerId: obj.customer, subscriptionId: obj.subscription, trialUsed: true, updatedAt: Date.now() });
           await createReferralIfEligible(env, uid, obj);
-          if (obj.subscription) await syncSubscription(env, await stripe(env, `/subscriptions/${obj.subscription}`));
+          let synced = null;
+          if (obj.subscription) synced = await syncSubscription(env, await stripe(env, `/subscriptions/${obj.subscription}`));
+          await sendWelcomeOnce(env, uid, obj, synced);
         }
         break;
       }
       case "customer.subscription.created":
-      case "customer.subscription.updated":
-        await syncSubscription(env, obj);
+      case "customer.subscription.updated": {
+        const synced = await syncSubscription(env, obj);
+        const prev = event.data.previous_attributes;
+        if (event.type === "customer.subscription.updated" && obj.cancel_at_period_end && prev && prev.cancel_at_period_end === false) {
+          await sendCancelOnce(env, obj, synced);
+        }
         break;
+      }
       case "customer.subscription.deleted":
         await onSubscriptionEnded(env, obj);
         break;
@@ -539,8 +713,13 @@ async function handleAdminMarkPaid(request, env) {
 }
 
 // ---------- entry points ----------
+const MONTHLY_CRON = "*/10 8-11 1 * *"; // every 10 minutes from 08:00 to 11:50 UTC on the 1st (keep in sync with wrangler.jsonc)
+// The Resend key was saved in Cloudflare under a lowercase name; accept either spelling.
+const withEmailKey = (env) => (env.RESEND_API_KEY || !env.resend_api_key ? env : { ...env, RESEND_API_KEY: env.resend_api_key });
+
 export default {
   async fetch(request, env) {
+    env = withEmailKey(env);
     const cors = corsHeaders(request, env);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     const { pathname } = new URL(request.url);
@@ -552,6 +731,8 @@ export default {
       else if (pathname === "/webhook" && request.method === "POST") res = await handleWebhook(request, env);
       else if (pathname === "/admin/payable" && request.method === "GET") res = await handleAdminPayable(request, env);
       else if (pathname === "/admin/mark-paid" && request.method === "POST") res = await handleAdminMarkPaid(request, env);
+      else if (pathname === "/admin/test-email" && request.method === "GET") res = await handleAdminTestEmail(request, env);
+      else if (pathname === "/unsubscribe" && request.method === "GET") res = await handleUnsubscribe(request, env);
       else res = json({ error: "Not found" }, 404);
       const out = new Response(res.body, res);
       for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
@@ -563,7 +744,9 @@ export default {
       return json({ error: message }, status, cors);
     }
   },
-  async scheduled(_event, env, ctx) {
-    ctx.waitUntil(settleDueReferrals(env));
+  async scheduled(event, env, ctx) {
+    env = withEmailKey(env);
+    if (event.cron === MONTHLY_CRON) ctx.waitUntil(sendMonthlySummaries(env));
+    else ctx.waitUntil(settleDueReferrals(env));
   },
 };

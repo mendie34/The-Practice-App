@@ -16,6 +16,7 @@ const db = new Map(); // path -> fields (typed)
 const fromTyped = (v) => ("stringValue" in v ? v.stringValue : "integerValue" in v ? Number(v.integerValue) : "booleanValue" in v ? v.booleanValue : "nullValue" in v ? null : "arrayValue" in v ? (v.arrayValue.values || []).map(fromTyped) : "mapValue" in v ? Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, fromTyped(x)])) : v.doubleValue);
 const stripeObjs = { customers: {}, subs: {}, charges: {} };
 let sessionsCreated = [];
+const resendCalls = []; let resendFail = false;
 globalThis.fetch = async (url, init = {}) => {
   url = String(url);
   const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s });
@@ -29,12 +30,20 @@ globalThis.fetch = async (url, init = {}) => {
       const rows = [...db].filter(([p, d]) => p.startsWith(col + "/") && d[f.field.fieldPath] && fromTyped(d[f.field.fieldPath]) === val).map(([p, d]) => ({ document: { name: "x/" + p, fields: d } }));
       return J(rows.length ? rows : [{}]);
     }
+    if (url.endsWith(":batchGet")) {
+      const names = JSON.parse(init.body).documents;
+      return J(names.map((n) => { const path = n.split("/documents/")[1]; return db.has(path) ? { found: { name: n, fields: db.get(path) } } : { missing: n }; }));
+    }
     const path = decodeURIComponent(url.split("/documents/")[1].split("?")[0]);
+    if ((!init.method || init.method === "GET") && !path.includes("/") && url.includes("pageSize")) {
+      return J({ documents: [...db].filter(([p]) => p.startsWith(path + "/") && p.split("/").length === 2).map(([p, d]) => ({ name: "projects/proj/databases/(default)/documents/" + p, fields: d })) });
+    }
     if (!init.method || init.method === "GET") return db.has(path) ? J({ fields: db.get(path) }) : J({}, 404);
     const body = JSON.parse(init.body);
     db.set(path, { ...(db.get(path) || {}), ...body.fields });
     return J({});
   }
+  if (url === "https://api.resend.com/emails") { resendCalls.push(JSON.parse(init.body)); return resendFail ? J({ message: "boom" }, 500) : J({ id: "em_1" }); }
   if (url.startsWith("https://api.stripe.com/v1")) {
     const u = new URL(url); const p = u.pathname.replace("/v1", "");
     const params = init.body ? Object.fromEntries(new URLSearchParams(init.body)) : {};
@@ -54,6 +63,12 @@ db.set("coaches/coachA", { name: typed("Coach A"), email: typed("coach@a.com") }
 let fails = 0; const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) fails++; };
 const call = (path, method, body, token) => worker.fetch(new Request("https://w.test" + path, { method, headers: { Authorization: token ? "Bearer " + token : "", "content-type": "application/json", Origin: "https://app.thepracticeapp.co.uk" }, body: body ? JSON.stringify(body) : undefined }), env);
 const read = (path) => db.has(path) ? Object.fromEntries(Object.entries(db.get(path)).map(([k, v]) => [k, fromTyped(v)])) : null;
+async function hookFull(type, object, previous_attributes) {
+  const raw = JSON.stringify({ id: "evt_" + Math.random(), type, data: { object, previous_attributes } });
+  const tt = Math.floor(Date.now() / 1000);
+  const sig = crypto.createHmac("sha256", "whsec_x").update(`${tt}.${raw}`).digest("hex");
+  return worker.fetch(new Request("https://w.test/webhook", { method: "POST", headers: { "Stripe-Signature": `t=${tt},v1=${sig}` }, body: raw }), env);
+}
 async function hook(type, object) {
   const raw = JSON.stringify({ id: "evt_" + Math.random(), type, data: { object } });
   const t = Math.floor(Date.now() / 1000);
@@ -141,5 +156,77 @@ ok(read("referrals/u4").status === "void" && read("referrals/u4").voidReason ===
 ok(read("subscriptions/u4").status === "canceled", "cancelled status synced");
 r = await call("/portal", "POST", null, tk3);
 ok((await r.json()).url === "https://portal.test", "portal session created");
+
+// ---- welcome email ----
+{
+  const c5 = "cus_w5"; stripeObjs.customers[c5] = { id: c5, metadata: { uid: "u5" } };
+  stripeObjs.subs.sub_w5 = { id: "sub_w5", customer: c5, status: "trialing", trial_end: 2000000000, cancel_at_period_end: false, current_period_end: 2000000000, metadata: { uid: "u5", plan: "monthly" }, items: { data: [{ price: { lookup_key: "practice_monthly" } }] } };
+  const sess = { mode: "subscription", customer: c5, subscription: "sub_w5", client_reference_id: "u5", metadata: { uid: "u5", plan: "monthly" }, customer_details: { email: "new@player.com", name: "Alex Smith" } };
+  await hook("checkout.session.completed", sess);
+  ok(resendCalls.length === 0, "no email without RESEND_API_KEY");
+  env.RESEND_API_KEY = "re_test";
+  let hr = await hook("checkout.session.completed", sess);
+  ok(hr.status === 200 && resendCalls.length === 1, "welcome email sent once on trial start");
+  ok(resendCalls[0].to[0] === "new@player.com" && /Welcome to The Practice App/.test(resendCalls[0].subject) && resendCalls[0].html.includes("Hi Alex,") && resendCalls[0].html.includes("£3.99") && resendCalls[0].html.includes("Add to Home Screen"), "email has recipient, name, plan price and install steps");
+  ok(!!read("subscriptions/u5").welcomeEmailSentAt, "sent flag stored");
+  await hook("checkout.session.completed", sess);
+  ok(resendCalls.length === 1, "Stripe retry does not send a second email");
+  const c6 = "cus_w6"; stripeObjs.customers[c6] = { id: c6, metadata: { uid: "u6" } };
+  stripeObjs.subs.sub_w6 = { ...stripeObjs.subs.sub_w5, id: "sub_w6", customer: c6, metadata: { uid: "u6", plan: "monthly" } };
+  resendFail = true;
+  hr = await hook("checkout.session.completed", { ...sess, customer: c6, subscription: "sub_w6", client_reference_id: "u6", metadata: { uid: "u6", plan: "monthly" }, customer_details: { email: "fail@player.com" } });
+  ok(hr.status === 200 && !read("subscriptions/u6").welcomeEmailSentAt, "email failure does not fail the webhook or set the sent flag");
+  resendFail = false; delete env.RESEND_API_KEY;
+}
+
+// ---- cancellation email ----
+{
+  env.RESEND_API_KEY = "re_test"; resendCalls.length = 0;
+  const c7 = "cus_c7"; stripeObjs.customers[c7] = { id: c7, email: "leaver@player.com", name: "Lee Ver", metadata: { uid: "u7" } };
+  db.set("users/u7", { firstName: typed("Lee") });
+  const sub7 = { id: "sub_c7", customer: c7, status: "trialing", trial_end: 2000000000, cancel_at_period_end: true, current_period_end: 2000000000, metadata: { uid: "u7", plan: "yearly" }, items: { data: [{ price: { lookup_key: "practice_yearly" } }] } };
+  stripeObjs.subs.sub_c7 = sub7;
+  const upd = (prev) => hookFull("customer.subscription.updated", sub7, prev);
+  await upd({ items: {} });
+  ok(resendCalls.length === 0, "no cancel email when the cancel flag did not just change");
+  await upd({ cancel_at_period_end: false });
+  ok(resendCalls.length === 1 && resendCalls[0].to[0] === "leaver@player.com" && /cancellation is confirmed/i.test(resendCalls[0].subject) && resendCalls[0].html.includes("Hi Lee,"), "cancel email sent when cancellation is set");
+  await upd({ cancel_at_period_end: false });
+  ok(resendCalls.length === 1, "same cancellation does not email twice");
+  delete env.RESEND_API_KEY;
+}
+
+// ---- monthly summary ----
+{
+  env.RESEND_API_KEY = "re_test"; resendCalls.length = 0;
+  const now = new Date(); const mid = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15, 12)).toISOString();
+  const mid2 = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 20, 12)).toISOString();
+  const old = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 3, 5, 12)).toISOString();
+  const sess = (d, n) => ({ id: d, date: d, shots: Array.from({ length: n }, () => ({})) });
+  db.set("users/m1", { email: typed("m1@x.com"), firstName: typed("Mo") });
+  db.set("subscriptions/m1", { status: typed("active") });
+  db.set("users/m1/appData/golf:sessions", { value: typed(JSON.stringify([sess(mid, 9), sess(mid2, 9), sess(old, 9)])) });
+  db.set("users/m1/appData/putting:sessions", { value: typed(JSON.stringify([{ id: "p", date: mid, putts: [{}, {}, {}] }])) });
+  db.set("users/m2", { email: typed("m2@x.com"), firstName: typed("NoAccess") });
+  db.set("users/m3", { email: typed("m3@x.com"), firstName: typed("OptOut"), emailMonthly: typed(false) });
+  db.set("subscriptions/m3", { status: typed("active") });
+  db.set("users/m4", { email: typed("Free@Friend.com"), firstName: typed("Free") });
+  db.set("freeAccess/free@friend.com", { note: typed("existing user") });
+  const run = async () => { const ps = []; await worker.scheduled({ cron: "*/10 8-11 1 * *" }, env, { waitUntil: (p) => ps.push(p) }); await Promise.all(ps); };
+  await run();
+  const to = resendCalls.map((c) => c.to[0].toLowerCase()).sort();
+  ok(to.includes("m1@x.com") && to.includes("free@friend.com") && !to.includes("m2@x.com") && !to.includes("m3@x.com"), "monthly goes to subscribers and free-list users only, not lapsed or opted-out");
+  const m1 = resendCalls.find((c) => c.to[0] === "m1@x.com");
+  ok(m1.html.includes(">3<") && m1.html.includes(">2<") && m1.html.includes(">21<") && m1.subject.includes("3 sessions"), "summary counts sessions, practice days and shots for last month only");
+  ok(m1.headers && m1.headers["List-Unsubscribe"].includes("/unsubscribe?u=m1"), "unsubscribe header present");
+  const before = resendCalls.length; await run();
+  ok(resendCalls.length === before, "rerun does not double-send");
+  const link = m1.headers["List-Unsubscribe"].replace(/[<>]/g, "");
+  const r1 = await worker.fetch(new Request(link), env);
+  ok(r1.status === 200 && read("users/m1").emailMonthly === false, "unsubscribe link switches monthly off");
+  const r2 = await worker.fetch(new Request("https://w.test/unsubscribe?u=m2&t=bad"), env);
+  ok(!("emailMonthly" in (read("users/m2") || {})) , "bad unsubscribe token changes nothing");
+  delete env.RESEND_API_KEY;
+}
 console.log(fails ? `\n${fails} FAILED` : "\nALL PASSED");
 process.exit(fails ? 1 : 0);
