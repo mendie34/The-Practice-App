@@ -378,12 +378,118 @@ function drawShareNine(ctx, W, H, v) {
   shareFooter(ctx, W, H);
 }
 
+// Pressure Three / Streak / Landing Zone share card: big hero number, then the red | green | red
+// bar (short, hit, long) — the same format as the in-app summaries. `zones` (Landing Zone only)
+// adds a small picture of the zones laid out from the edge of the green.
+function drawShareRG(ctx, W, H, v) {
+  shareFrame(ctx, W, H, v.badge);
+  ctx.fillStyle = COLORS.fairwayLight;
+  ctx.font = `700 240px ${SHARE_FONT}`;
+  ctx.fillText(v.hero, W / 2, 440);
+  ctx.fillStyle = COLORS.creamDim;
+  ctx.font = `600 30px ${SHARE_FONT}`;
+  ctx.fillText(v.heroLabel, W / 2, 495);
+  ctx.font = `500 26px ${SHARE_FONT}`;
+  ctx.fillText(v.sub, W / 2, 545);
+
+  const x = 110, w = 860, y = 600, h = 72;
+  const n = v.left + v.mid + v.right;
+  const segs = [
+    { n: v.left, col: COLORS.flag },
+    { n: v.mid, col: COLORS.fairwayLight },
+    { n: v.right, col: COLORS.flag },
+  ];
+  ctx.save();
+  shareRoundRectPath(ctx, x, y, w, h, 18);
+  ctx.clip();
+  ctx.fillStyle = `${COLORS.creamDim}33`;
+  ctx.fillRect(x, y, w, h);
+  let cx = x;
+  segs.forEach((sg) => {
+    const sw = n ? (w * sg.n) / n : 0;
+    if (sw <= 0) return;
+    ctx.fillStyle = sg.col;
+    ctx.fillRect(cx, y, sw, h);
+    if (sw >= 90) {
+      ctx.fillStyle = "#1C1C1A";
+      ctx.font = `700 38px ${SHARE_FONT}`;
+      ctx.fillText(String(sg.n), cx + sw / 2, y + 49);
+    }
+    cx += sw;
+  });
+  ctx.restore();
+
+  const pct = (c) => (n ? Math.round((c / n) * 100) : 0);
+  shareStats3(ctx, W, 790, [
+    [`${v.labels[0]} · ${pct(v.left)}%`, String(v.left), COLORS.flag],
+    [`${v.labels[1]} · ${pct(v.mid)}%`, String(v.mid), COLORS.fairwayLight],
+    [`${v.labels[2]} · ${pct(v.right)}%`, String(v.right), COLORS.flag],
+  ]);
+  ctx.strokeStyle = `${COLORS.creamDim}33`;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(140, 880);
+  ctx.lineTo(W - 140, 880);
+  ctx.stroke();
+
+  if (v.zones) {
+    const zx = 190, zw = 700, top = 925, bottom = 1165;
+    const zn = v.zones.n;
+    const bh = (bottom - top) / zn;
+    ctx.fillStyle = "#2d6a4f";
+    ctx.fillRect(zx, top - 10, zw, bottom - top + 10);
+    for (let k = 1; k <= zn; k++) {
+      const yt = bottom - k * bh;
+      ctx.fillStyle = COLORS.sand;
+      ctx.globalAlpha = k % 2 ? 0.4 : 0.26;
+      ctx.fillRect(zx, yt, zw, bh);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = `${COLORS.cream}88`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(zx, yt);
+      ctx.lineTo(zx + zw, yt);
+      ctx.stroke();
+      ctx.fillStyle = COLORS.cream;
+      ctx.font = `700 ${Math.min(34, Math.floor(bh * 0.5))}px ${SHARE_FONT}`;
+      ctx.textAlign = "left";
+      ctx.fillText(`Z${k}`, zx + 20, yt + bh / 2 + 11);
+      ctx.textAlign = "right";
+      ctx.font = `500 ${Math.min(26, Math.floor(bh * 0.4))}px ${SHARE_FONT}`;
+      ctx.fillText(v.zones.rangeText(k), zx + zw - 20, yt + bh / 2 + 9);
+      ctx.textAlign = "center";
+    }
+    ctx.fillStyle = "#3d5a3a";
+    ctx.fillRect(zx, bottom, zw, 34);
+    ctx.setLineDash([14, 10]);
+    ctx.strokeStyle = COLORS.cream;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(zx, bottom);
+    ctx.lineTo(zx + zw, bottom);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = COLORS.creamDim;
+    ctx.font = `600 20px ${SHARE_FONT}`;
+    ctx.fillText("EDGE OF THE GREEN", W / 2, bottom + 27);
+  } else if (v.stats) {
+    shareStats3(ctx, W, 990, v.stats);
+  }
+  if (v.note) {
+    ctx.fillStyle = COLORS.cream;
+    ctx.font = `600 34px ${SHARE_FONT}`;
+    ctx.fillText(v.note, W / 2, 1130);
+  }
+  shareFooter(ctx, W, H);
+}
+
 function drawShareVisual(canvas, v) {
   const ctx = canvas.getContext("2d");
   const W = canvas.width, H = canvas.height;
   if (v.kind === "tee") drawShareTee(ctx, W, H, v);
   else if (v.kind === "dist") drawShareDist(ctx, W, H, v);
   else if (v.kind === "nine") drawShareNine(ctx, W, H, v);
+  else if (v.kind === "rg") drawShareRG(ctx, W, H, v);
 }
 
 // stats: up to 3 [label, value] pairs shown in the row below the hero number.
@@ -16849,6 +16955,46 @@ function RangeGameScreen({ kind, units }) {
         <button onClick={() => setPhase("setup")} style={rgPrimaryBtn}>
           PLAY AGAIN
         </button>
+        <ShareResultButton
+          badge={isP3 ? "PRESSURE THREE" : "STREAK"}
+          hero={String(isP3 ? c.banked : c.best)}
+          heroLabel={isP3 ? (c.banked === 1 ? "SET BANKED" : "SETS BANKED") : "BEST STREAK"}
+          heroGood={(isP3 ? c.banked : c.best) > 0}
+          stats={[
+            ["SHORT", String(c.s)],
+            ["IN WINDOW", String(c.h)],
+            ["LONG", String(c.l)],
+          ]}
+          caption={
+            isP3
+              ? `Banked ${c.banked} ${c.banked === 1 ? "set" : "sets"} on Pressure Three: three in a row inside my ${baselineLabelFor(run.baseline)} window, and a miss sends the count back to zero. @The_golfpracticeapp`
+              : `Best streak of ${c.best} on Streak: a new target every shot, and I kept ${c.h} of ${c.n} inside my ${baselineLabelFor(run.baseline)} window. @The_golfpracticeapp`
+          }
+          hashtags={["#golf", "#golfpractice", isP3 ? "#pressurethree" : "#golfstreak", "#golftraining", "#ThePracticeApp"]}
+          visual={{
+            kind: "rg",
+            badge: isP3 ? "PRESSURE THREE" : "STREAK",
+            hero: String(isP3 ? c.banked : c.best),
+            heroLabel: isP3 ? (c.banked === 1 ? "SET BANKED" : "SETS BANKED") : "BEST STREAK",
+            sub: `${c.n} shots · ${baselineLabelFor(run.baseline)} ${isP3 ? "Par" : "Bogey"} band, within ${run.winPct}%`,
+            left: c.s,
+            mid: c.h,
+            right: c.l,
+            labels: ["SHORT", "IN WINDOW", "LONG"],
+            stats: isP3
+              ? [
+                  ["SHOTS", String(c.n)],
+                  ["BEST RUN", String(c.best), COLORS.sand],
+                  ["IN WINDOW", `${c.n ? Math.round((c.h / c.n) * 100) : 0}%`, COLORS.fairwayLight],
+                ]
+              : [
+                  ["SHOTS", String(c.n)],
+                  ["STRIKES", String(c.strikes), COLORS.flag],
+                  ["IN WINDOW", `${c.n ? Math.round((c.h / c.n) * 100) : 0}%`, COLORS.fairwayLight],
+                ],
+            note: isP3 ? "Three in a row to bank a set" : "A miss ends the streak",
+          }}
+        />
       </div>
     );
   }
@@ -17339,6 +17485,34 @@ function LandingZoneScreen({ units }) {
         <button onClick={() => setPhase("setup")} style={rgPrimaryBtn}>
           PLAY AGAIN
         </button>
+        <ShareResultButton
+          badge="LANDING ZONE"
+          hero={`${c.n ? Math.round((c.h / c.n) * 100) : 0}%`}
+          heroLabel="ZONE HIT"
+          heroGood={c.n > 0 && c.h / c.n >= 0.4}
+          stats={[
+            ["SHORT", String(c.s)],
+            ["ZONE HIT", String(c.h)],
+            ["LONG", String(c.l)],
+          ]}
+          caption={`Landed ${c.h} of ${c.n} shots in the called zone on Landing Zone: ${run.n} zones of ${fmt1(ydsToUnit(run.w, units))} ${unit} from the edge of the green. @The_golfpracticeapp`}
+          hashtags={["#golf", "#golfpractice", "#shortgame", "#landingzone", "#ThePracticeApp"]}
+          visual={{
+            kind: "rg",
+            badge: "LANDING ZONE",
+            hero: `${c.n ? Math.round((c.h / c.n) * 100) : 0}%`,
+            heroLabel: "ZONE HIT",
+            sub: `${c.n} shots · ${run.n} zones × ${fmt1(ydsToUnit(run.w, units))} ${unit} · ${ydsToUnitRound(run.edge, units)} ${unit} to the edge`,
+            left: c.s,
+            mid: c.h,
+            right: c.l,
+            labels: ["SHORT", "ZONE HIT", "LONG"],
+            zones: {
+              n: run.n,
+              rangeText: (k) => `${fmt1(ydsToUnit((k - 1) * run.w, units))}-${fmt1(ydsToUnit(k * run.w, units))} ${unit}`,
+            },
+          }}
+        />
       </div>
     );
   }
