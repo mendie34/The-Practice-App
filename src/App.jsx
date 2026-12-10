@@ -695,6 +695,8 @@ const BACK_MAP = {
   summary: "setup",
   teeaccuracy: "rangeChoose",
   nineBall: "rangeChoose",
+  pressureThree: "rangeChoose",
+  streak: "rangeChoose",
   teeAccuracyPractice: "teeaccuracy",
   teeAccuracySummary: "teeaccuracy",
   yardagesChoose: "home",
@@ -706,7 +708,9 @@ const BACK_MAP = {
   gappingResult: "gappingSetup",
   gappingManualClubs: "yardagesChoose",
   gappingManualEntry: "gappingManualClubs",
-  shortgame: "home",
+  shortGameChoose: "home",
+  shortgame: "shortGameChoose",
+  landingZone: "shortGameChoose",
   shortGamePractice: "shortgame",
   shortGameSummary: "shortgame",
   puttingChoose: "home",
@@ -3009,7 +3013,7 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
   const [loaded, setLoaded] = useState(false);
   const [storageError, setStorageError] = useState(false);
   const [activeSaved, setActiveSaved] = useState(null); // saved in-progress session, if any
-  const [analysisSection, setAnalysisSection] = useState("range"); // range | shortgame | putting
+  const [analysisSection, setAnalysisSection] = useState("hub"); // hub | range | rangeDistance | teeaccuracy | nineBall | pressure | streak | shortgame | chipPitch | landingZone | putting | coach
 
   // ===== Compete (Range) state =====
   const [competePlayers, setCompetePlayers] = useState(() => [profileName || "", ""]);
@@ -5584,6 +5588,9 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
         window.storage.set("tee:sessions", JSON.stringify([]), false),
         window.storage.set("shortgame:sessions", JSON.stringify([]), false),
         window.storage.set("putting:sessions", JSON.stringify([]), false),
+        window.storage.set(PRESSURE_KEY, JSON.stringify([]), false),
+        window.storage.set(STREAK_KEY, JSON.stringify([]), false),
+        window.storage.set(LANDING_ZONE_KEY, JSON.stringify([]), false),
       ]);
     } catch (e) {
       // non-fatal
@@ -5678,6 +5685,14 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
 
         {screen === "nineBall" && <NineBallScreen units={units} />}
 
+        {screen === "pressureThree" && <RangeGameScreen kind="pressure" units={units} />}
+
+        {screen === "streak" && <RangeGameScreen kind="streak" units={units} />}
+
+        {screen === "shortGameChoose" && <ShortGameChooseScreen onNavigate={(s) => setScreen(s)} />}
+
+        {screen === "landingZone" && <LandingZoneScreen units={units} />}
+
         {screen === "yardagesChoose" && <YardagesChooseScreen onNavigate={(s) => setScreen(s)} />}
 
         {screen === "setup" && settingsLoaded && rangeTrackingMode === null && (
@@ -5701,7 +5716,7 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
             onDiscard={discardSavedSession}
             onLoadTestData={loadTestSessions}
             onViewAnalysis={() => {
-              setAnalysisSection("range");
+              setAnalysisSection("rangeDistance");
               setScreen("analysis");
             }}
             units={units}
@@ -5760,7 +5775,14 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
             onSkip={() => setWelcomeDismissed(true)}
           />
         )}
-        {screen === "home" && welcomeDismissed && <HomeScreen onNavigate={(s) => setScreen(s)} />}
+        {screen === "home" && welcomeDismissed && (
+          <HomeScreen
+            onNavigate={(s) => {
+              if (s === "analysis") setAnalysisSection("hub");
+              setScreen(s);
+            }}
+          />
+        )}
 
         {screen === "analysis" && (
           <AnalysisScreen
@@ -6291,7 +6313,7 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
             onResume={resumeShortGameSession}
             onDiscard={discardSavedShortGame}
             onViewAnalysis={() => {
-              setAnalysisSection("shortgame");
+              setAnalysisSection("chipPitch");
               setScreen("analysis");
             }}
             onLoadTestData={loadTestShortGameSessions}
@@ -8292,6 +8314,23 @@ function ChartTooltip({ active, payload, label, suffix, formatter }) {
   );
 }
 
+// Analysis is tile navigation: hub -> section list -> a game's stats. `section` is the current
+// level; deep links from a practice screen's "View analysis" set it straight to a game.
+const ANALYSIS_PARENT = {
+  range: "hub",
+  shortgame: "hub",
+  putting: "hub",
+  coach: "hub",
+  rangeDistance: "range",
+  teeaccuracy: "range",
+  nineBall: "range",
+  pressure: "range",
+  streak: "range",
+  chipPitch: "shortgame",
+  landingZone: "shortgame",
+};
+const ANALYSIS_PARENT_LABEL = { hub: "ANALYSIS", range: "THE RANGE", shortgame: "SHORT GAME" };
+
 const ANALYSIS_SECTIONS = [
   { key: "range", label: "RANGE" },
   { key: "teeaccuracy", label: "TEE ACC." },
@@ -9212,28 +9251,58 @@ function AnalysisScreen({
         </div>
       </div>
 
-      <div className="no-print" style={{ display: "flex", gap: 6, marginBottom: 18 }}>
-        {ANALYSIS_SECTIONS.map((s) => (
-          <button
-            key={s.key}
-            onClick={() => onSectionChange(s.key)}
-            style={{
-              flex: 1,
-              padding: "10px 4px",
-              borderRadius: 8,
-              border: section === s.key ? `1px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
-              background: section === s.key ? COLORS.fairway : "transparent",
-              color: section === s.key ? COLORS.cream : COLORS.creamDim,
-              fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-              fontSize: 11,
-              letterSpacing: 0.5,
-              cursor: "pointer",
-            }}
-          >
-            {s.label}
-          </button>
-        ))}
-      </div>
+      {section !== "hub" && (
+        <button
+          className="no-print"
+          onClick={() => onSectionChange(ANALYSIS_PARENT[section] || "hub")}
+          style={{
+            background: "none",
+            border: "none",
+            padding: "0 0 12px",
+            color: COLORS.creamDim,
+            fontFamily: DISP_FONT,
+            fontSize: 12,
+            letterSpacing: 1,
+            cursor: "pointer",
+          }}
+        >
+          ‹ {ANALYSIS_PARENT_LABEL[ANALYSIS_PARENT[section]] || "ANALYSIS"}
+        </button>
+      )}
+
+      {section === "hub" && (
+        <ChooseTileList
+          onSelect={(o) => onSectionChange(o.key)}
+          options={[
+            { key: "range", label: "THE RANGE", subtitle: "Distance, tee accuracy, 9-ball, Pressure Three, Streak", Icon: RangeIcon },
+            { key: "shortgame", label: "SHORT GAME", subtitle: "Chip & Pitch and Landing Zone", Icon: ShortGameIcon },
+            { key: "putting", label: "PUTTING", subtitle: "Every putting drill and on-course rounds", Icon: PuttingIcon },
+          ]}
+        />
+      )}
+
+      {section === "range" && (
+        <ChooseTileList
+          onSelect={(o) => onSectionChange(o.key)}
+          options={[
+            { key: "rangeDistance", label: "DISTANCE CONTROL", subtitle: "Strokes gained, par score and dispersion", Icon: RangeIcon, meta: true, count: (rangeHistory || []).length },
+            { key: "teeaccuracy", label: "TEE ACCURACY", subtitle: "Fairways hit, left and right misses", Icon: TeeAccuracyIcon, meta: true, count: (teeHistory || []).length },
+            { key: "nineBall", label: "THE 9-BALL GAME", subtitle: "Score out of 18, by shot type", Icon: NineBallIcon, meta: true, countKey: NINE_BALL_KEY },
+            { key: "pressure", label: "PRESSURE THREE", subtitle: "Sets banked and where you miss", Icon: PressureThreeIcon, isNew: true, meta: true, countKey: PRESSURE_KEY },
+            { key: "streak", label: "STREAK", subtitle: "Best runs and where you miss", Icon: StreakIcon, isNew: true, meta: true, countKey: STREAK_KEY },
+          ]}
+        />
+      )}
+
+      {section === "shortgame" && (
+        <ChooseTileList
+          onSelect={(o) => onSectionChange(o.key)}
+          options={[
+            { key: "chipPitch", label: "CHIP & PITCH", subtitle: "Strokes gained and proximity, by lie", Icon: ShortGameIcon, meta: true, count: (shortGameHistory || []).length },
+            { key: "landingZone", label: "LANDING ZONE", subtitle: "Zone hit, short and long", Icon: LandingZoneIcon, isNew: true, meta: true, countKey: LANDING_ZONE_KEY },
+          ]}
+        />
+      )}
 
       {section === "coach" && (
         <CoachSummaryScreen
@@ -9248,7 +9317,7 @@ function AnalysisScreen({
         />
       )}
 
-      {section === "range" && (
+      {section === "rangeDistance" && (
         <RangeAnalysisHub
           history={rangeHistory}
           loaded={rangeLoaded}
@@ -9257,6 +9326,11 @@ function AnalysisScreen({
           units={units}
         />
       )}
+
+      {section === "nineBall" && <NineBallAnalysisBody units={units} />}
+      {section === "pressure" && <RangeGameAnalysisBody kind="pressure" units={units} />}
+      {section === "streak" && <RangeGameAnalysisBody kind="streak" units={units} />}
+      {section === "landingZone" && <LandingZoneAnalysisBody units={units} />}
 
       {section === "putting" && (
         <PuttingAnalysisHub
@@ -9280,7 +9354,7 @@ function AnalysisScreen({
         />
       )}
 
-      {section === "shortgame" && (
+      {section === "chipPitch" && (
         <ShortGameAnalysisBody
           history={shortGameHistory}
           loaded={shortGameLoaded}
@@ -9300,7 +9374,7 @@ function AnalysisScreen({
         />
       )}
 
-      {section !== "coach" && (
+      {section === "hub" && (
         <div className="no-print" style={{ textAlign: "center", marginTop: 18 }}>
           <button
             onClick={() => onSectionChange("coach")}
@@ -9322,7 +9396,7 @@ function AnalysisScreen({
       )}
 
       <button
-        onClick={onBack}
+        onClick={() => (section === "hub" ? onBack() : onSectionChange(ANALYSIS_PARENT[section] || "hub"))}
         style={{
           width: "100%",
           marginTop: 18,
@@ -10215,23 +10289,6 @@ function RangeAnalysisHub({ history, loaded, onDeleteSession, onEditSessionShot,
           SELF-RATED
         </button>
         )}
-        <button
-          onClick={() => setSubTab("nineBall")}
-          style={{
-            flex: 1,
-            padding: "9px 4px",
-            borderRadius: 8,
-            border: subTab === "nineBall" ? `1px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
-            background: subTab === "nineBall" ? COLORS.fairway : "transparent",
-            color: subTab === "nineBall" ? COLORS.cream : COLORS.creamDim,
-            fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-            fontSize: 11,
-            letterSpacing: 0.5,
-            cursor: "pointer",
-          }}
-        >
-          9-BALL
-        </button>
       </div>
 
       {subTab === "distance" && (
@@ -10243,7 +10300,6 @@ function RangeAnalysisHub({ history, loaded, onDeleteSession, onEditSessionShot,
           units={units}
         />
       )}
-      {subTab === "nineBall" && <NineBallAnalysisBody units={units} />}
       {subTab === "rating" && (
         <RangeRatingAnalysisBody
           history={ratingHistory}
@@ -11556,7 +11612,7 @@ const TILE_META = [
   {
     key: "range",
     label: "THE RANGE",
-    subtitle: "Distance control & tee accuracy",
+    subtitle: "5 games: distance, accuracy & pressure",
     screen: "rangeChoose",
     available: true,
     Icon: RangeIcon,
@@ -11572,8 +11628,8 @@ const TILE_META = [
   {
     key: "shortgame",
     label: "SHORT GAME",
-    subtitle: "Chipping & pitching",
-    screen: "shortgame",
+    subtitle: "Chipping, pitching & landing zones",
+    screen: "shortGameChoose",
     available: true,
     Icon: ShortGameIcon,
   },
@@ -11592,8 +11648,8 @@ const TILE_META = [
 const HOME_INFO = {
   range: {
     title: "THE RANGE",
-    short: "Distance Control or Tee Accuracy — full swing practice with Strokes Gained.",
-    body: "Two ways to work on your full swing: Distance Control gives you a random target yardage and tracks how close you land to it, feeding real Strokes Gained analysis. Tee Accuracy tests whether you find the fairway off the tee, by club, against a fairway width you set.",
+    short: "Five games for your full swing — Distance Control, Tee Accuracy, 9-ball, Pressure Three and Streak.",
+    body: "Pressure Three (three in a row inside your handicap window banks a set) and Streak (a new target every shot, keep the run alive) join the 9-ball game. Two more ways to work on your full swing: Distance Control gives you a random target yardage and tracks how close you land to it, feeding real Strokes Gained analysis. Tee Accuracy tests whether you find the fairway off the tee, by club, against a fairway width you set.",
   },
   yardages: {
     title: "YARDAGES",
@@ -11602,8 +11658,8 @@ const HOME_INFO = {
   },
   shortgame: {
     title: "SHORT GAME",
-    short: "Chip and pitch from random lies and distances, tracked by lie.",
-    body: "Chip and pitch practice from a random lie (fairway, rough, or bunker) and distance within a window you choose. Log how many feet you finish from the hole, and see strokes gained broken down by lie so you know exactly which shot is costing you strokes.",
+    short: "Chip & Pitch from random lies, or Landing Zone to train where the ball first lands.",
+    body: "Landing Zone sets zones of 1, 2 or 3 yards from the edge of the green and calls one each shot, so you practise moving your landing spot between them. Chip & Pitch: chip and pitch practice from a random lie (fairway, rough, or bunker) and distance within a window you choose. Log how many feet you finish from the hole, and see strokes gained broken down by lie so you know exactly which shot is costing you strokes.",
   },
   putting: {
     title: "PUTTING",
@@ -16340,6 +16396,1249 @@ function NineBallAnalysisBody({ units }) {
   );
 }
 
+// ===== RANGE GAMES: PRESSURE THREE + STREAK, and SHORT GAME: LANDING ZONE =====
+// Added 2026-12-10. Same self-contained pattern as the 9-ball game: each screen owns its storage
+// (window.storage directly) so no state is threaded through GolfPracticeApp.
+//   range:pressureSessions       [{ id, date, kind, baseline, winPct, min, max, total, shots: [{ t, r }] }]
+//   range:streakSessions         [{ id, date, kind, baseline, winPct, min, max, strikes, shots: [{ t, r }] }]
+//   shortgame:landingZoneSessions[{ id, date, w, n, edge, order, count, shots: [{ t, l }] }]
+// r = "s" (short of the window) | "h" (in the window) | "l" (long). t = target in yards.
+// l = zone the ball first landed in: 0 = short of the edge, 1..n = zone, n + 1 = past the last zone.
+// Nothing derived (banked sets, best streak, hit %) is ever stored — it is always recomputed from
+// `shots`, so editing a past shot can never leave a stale cached number. Newest session first.
+// None of these keys are in APP_DATA_KEYS (same workaround as the 9-ball game / Start Line).
+const PRESSURE_KEY = "range:pressureSessions";
+const STREAK_KEY = "range:streakSessions";
+const LANDING_ZONE_KEY = "shortgame:landingZoneSessions";
+
+function baselineLabelFor(key) {
+  if (key === "tour") return "Tour";
+  if (key === "scratch") return "Scratch";
+  return `${key} HCP`;
+}
+
+// The hit window comes from the active baseline's distance bands (Settings): Pressure Three uses
+// the PAR band, Streak the wider BOGEY band. Returns a % of the target distance.
+function rangeGameWindowPct(kind) {
+  const bands = DISTANCE_SCORE_BAND_SETS[currentBaselineKey] || DISTANCE_SCORE_BAND_SETS.tour;
+  const b = bands.find((x) => x.label === (kind === "pressure" ? "PAR" : "BOGEY"));
+  return b ? b.maxMissPct : 7;
+}
+
+function rangeGameBand(target, pct) {
+  const p = pct / 100;
+  return [Math.round(target * (1 - p)), Math.round(target * (1 + p))];
+}
+
+function rangeGameNextTarget(min, max, prev) {
+  let t;
+  let i = 0;
+  do {
+    t = Math.round(randomTarget(min, max) / 5) * 5;
+    i += 1;
+  } while (t === prev && i < 12 && max - min >= 10);
+  return Math.max(5, t);
+}
+
+function rangeGameCounts(shots) {
+  const c = { s: 0, h: 0, l: 0, n: shots.length, k: 0, banked: 0, cur: 0, best: 0, strikes: 0 };
+  shots.forEach((x) => {
+    if (x.r === "h") {
+      c.h += 1;
+      c.k += 1;
+      c.cur += 1;
+      if (c.cur > c.best) c.best = c.cur;
+      if (c.k === 3) {
+        c.banked += 1;
+        c.k = 0;
+      }
+    } else {
+      if (x.r === "s") c.s += 1;
+      else c.l += 1;
+      c.k = 0;
+      c.cur = 0;
+      c.strikes += 1;
+    }
+  });
+  return c;
+}
+
+function lzCounts(shots) {
+  const c = { s: 0, h: 0, l: 0, n: shots.length };
+  shots.forEach((x) => {
+    if (x.l === x.t) c.h += 1;
+    else if (x.l < x.t) c.s += 1;
+    else c.l += 1;
+  });
+  return c;
+}
+
+function useStoredList(key) {
+  const [list, setList] = useState([]);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const res = await window.storage.get(key, false);
+        if (alive && res && res.value) setList(JSON.parse(res.value));
+      } catch (e) {
+        // leave empty
+      }
+      if (alive) setLoaded(true);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [key]);
+  async function save(next) {
+    setList(next);
+    try {
+      await window.storage.set(key, JSON.stringify(next), false);
+    } catch (e) {
+      // non-fatal
+    }
+  }
+  return [list, loaded, save];
+}
+
+async function appendStoredSession(key, session) {
+  const res = await window.storage.get(key, false);
+  const prev = res && res.value ? JSON.parse(res.value) : [];
+  await window.storage.set(key, JSON.stringify([session, ...prev]), false);
+}
+
+function useStoredCount(key) {
+  const [n, setN] = useState(null);
+  useEffect(() => {
+    if (!key) return undefined;
+    let alive = true;
+    (async () => {
+      try {
+        const res = await window.storage.get(key, false);
+        if (alive) setN(res && res.value ? JSON.parse(res.value).length : 0);
+      } catch (e) {
+        if (alive) setN(0);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [key]);
+  return n;
+}
+
+// Left | middle | right bar: red (short / miss), green (hit), red (long / miss) — the same format
+// on the live screens, the round summaries and Analysis for all three games.
+function RedGreenBar({ left, mid, right, labels = ["SHORT", "IN WINDOW", "LONG"], compact }) {
+  const n = left + mid + right;
+  const seg = [
+    [left, COLORS.flag],
+    [mid, COLORS.fairway],
+    [right, COLORS.flag],
+  ];
+  return (
+    <div>
+      <div style={{ display: "flex", height: compact ? 22 : 32, borderRadius: 8, overflow: "hidden", background: `${COLORS.creamDim}22` }}>
+        {seg.map(([v, c], i) =>
+          v > 0 ? (
+            <div
+              key={i}
+              style={{
+                width: `${(v / n) * 100}%`,
+                background: c,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontFamily: DISP_FONT,
+                fontSize: compact ? 11 : 14,
+                color: COLORS.cream,
+              }}
+            >
+              {v / n >= 0.12 ? v : ""}
+            </div>
+          ) : null
+        )}
+      </div>
+      <div style={{ display: "flex", marginTop: 8 }}>
+        {[left, mid, right].map((v, i) => (
+          <div key={i} style={{ flex: 1, textAlign: "center" }}>
+            <div style={{ fontFamily: DISP_FONT, fontSize: 9, letterSpacing: 1, color: i === 1 ? COLORS.fairwayLight : COLORS.creamDim }}>{labels[i]}</div>
+            <div style={{ fontFamily: DISP_FONT, fontSize: compact ? 16 : 22, color: COLORS.cream }}>{v}</div>
+            {!compact && (
+              <div style={{ fontFamily: DISP_FONT, fontSize: 11, color: COLORS.creamDim }}>{n ? `${Math.round((v / n) * 100)}%` : "-"}</div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function rgChipStyle(on) {
+  return {
+    flex: 1,
+    padding: "10px 6px",
+    borderRadius: 8,
+    border: on ? `1px solid ${COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
+    background: on ? COLORS.fairway : "transparent",
+    color: on ? COLORS.cream : COLORS.creamDim,
+    fontFamily: DISP_FONT,
+    fontSize: 13,
+    cursor: "pointer",
+  };
+}
+
+const rgPrimaryBtn = {
+  width: "100%",
+  padding: "14px 0",
+  borderRadius: 12,
+  border: "none",
+  background: COLORS.fairway,
+  color: COLORS.cream,
+  fontFamily: DISP_FONT,
+  fontSize: 20,
+  letterSpacing: 1,
+  cursor: "pointer",
+};
+
+function RgStepper({ value, onMinus, onPlus, width = 120 }) {
+  const b = {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    border: `1px solid ${COLORS.creamDim}44`,
+    background: "transparent",
+    color: COLORS.cream,
+    fontSize: 22,
+    cursor: "pointer",
+  };
+  return (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 14 }}>
+      <button onClick={onMinus} style={b}>
+        −
+      </button>
+      <div style={{ fontFamily: DISP_FONT, fontSize: 24, minWidth: width, textAlign: "center" }}>{value}</div>
+      <button onClick={onPlus} style={b}>
+        +
+      </button>
+    </div>
+  );
+}
+
+function RgHeader({ title, subtitle, right }) {
+  return (
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", marginBottom: 12 }}>
+      <div>
+        <div style={{ fontFamily: DISP_FONT, fontSize: 24, letterSpacing: 1, lineHeight: 1 }}>{title}</div>
+        {subtitle && <div style={{ fontFamily: DISP_FONT, fontSize: 11, color: COLORS.creamDim, marginTop: 2 }}>{subtitle}</div>}
+      </div>
+      {right}
+    </div>
+  );
+}
+
+function RgModalShell({ title, subtitle, onClose, onSave, children }) {
+  return (
+    <div
+      onClick={onClose}
+      style={{ position: "fixed", inset: 0, background: "rgba(10,22,15,0.75)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16, zIndex: 60 }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{ background: COLORS.turf, border: `1px solid ${COLORS.creamDim}33`, borderRadius: 14, padding: 16, maxWidth: 380, width: "100%", maxHeight: "85vh", display: "flex", flexDirection: "column" }}
+      >
+        <div style={{ fontFamily: DISP_FONT, fontSize: 20, letterSpacing: 1 }}>{title}</div>
+        <div style={{ fontFamily: DISP_FONT, fontSize: 11, color: COLORS.creamDim, marginTop: 2, marginBottom: 10 }}>{subtitle}</div>
+        <div style={{ overflowY: "auto", flex: 1 }}>{children}</div>
+        <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+          <button onClick={onClose} style={{ ...rgChipStyle(false), padding: "12px 0" }}>
+            CANCEL
+          </button>
+          <button onClick={onSave} style={{ ...rgChipStyle(true), padding: "12px 0" }}>
+            SAVE
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------- Pressure Three + Streak ----------
+
+function RangeGameScreen({ kind, units }) {
+  const isP3 = kind === "pressure";
+  const storeKey = isP3 ? PRESSURE_KEY : STREAK_KEY;
+  const title = isP3 ? "PRESSURE THREE" : "STREAK";
+  const unit = longUnitLabel(units);
+
+  const [phase, setPhase] = useState("setup"); // setup | play | done
+  const [minYds, setMinYds] = useState(100);
+  const [maxYds, setMaxYds] = useState(150);
+  const [activePreset, setActivePreset] = useState(null);
+  const [total, setTotal] = useState(30);
+  const [strikes, setStrikes] = useState(3);
+  const [run, setRun] = useState(null);
+  const [shots, setShots] = useState([]);
+  const [target, setTarget] = useState(0);
+  const [saveError, setSaveError] = useState(false);
+  const finishedRef = useRef(false);
+
+  const winPct = rangeGameWindowPct(kind);
+  const midYds = Math.round((minYds + maxYds) / 2);
+  const exBand = rangeGameBand(midYds, winPct);
+
+  function start() {
+    const lo = Math.max(10, Math.min(minYds, maxYds));
+    const hi = Math.max(lo, minYds, maxYds);
+    finishedRef.current = false;
+    setRun({ winPct, baseline: currentBaselineKey, min: lo, max: hi, total, strikes });
+    setShots([]);
+    setSaveError(false);
+    setTarget(rangeGameNextTarget(lo, hi, 0));
+    setPhase("play");
+  }
+
+  async function finish(finalShots) {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    if (finalShots.length > 0) {
+      const session = {
+        id: uid(),
+        date: new Date().toISOString(),
+        kind,
+        baseline: run.baseline,
+        winPct: run.winPct,
+        min: run.min,
+        max: run.max,
+        ...(isP3 ? { total: run.total } : { strikes: run.strikes }),
+        shots: finalShots,
+      };
+      try {
+        await appendStoredSession(storeKey, session);
+      } catch (e) {
+        setSaveError(true);
+      }
+    }
+    setShots(finalShots);
+    setPhase("done");
+  }
+
+  function log(r) {
+    const next = [...shots, { t: target, r }];
+    const c = rangeGameCounts(next);
+    if ((isP3 && c.n >= run.total) || (!isP3 && c.strikes >= run.strikes)) {
+      finish(next);
+      return;
+    }
+    setShots(next);
+    // Pressure Three keeps the same target until the set is banked; Streak always moves on.
+    const stay = isP3 && !(r === "h" && c.k === 0);
+    setTarget(stay ? target : rangeGameNextTarget(run.min, run.max, target));
+  }
+
+  function undo() {
+    if (!shots.length) return;
+    const last = shots[shots.length - 1];
+    setShots(shots.slice(0, -1));
+    setTarget(last.t);
+  }
+
+  function exit() {
+    if (shots.length && !window.confirm("Leave this round without saving?")) return;
+    setPhase("setup");
+  }
+
+  if (phase === "setup") {
+    return (
+      <div>
+        <RgHeader
+          title={title}
+          subtitle={isP3 ? "Three in a row inside the window banks a set" : "A new target every shot — keep the run alive"}
+        />
+        <Card style={{ marginBottom: 12 }}>
+          <SectionLabel>HOW IT WORKS</SectionLabel>
+          <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 13, color: COLORS.cream, marginTop: 6, lineHeight: 1.55 }}>
+            {isP3
+              ? "You get one target. Land three shots in a row inside the window to bank a set and move to a new target. Any miss, short or long, and the count goes back to zero."
+              : "Every shot gets a new random target. Each shot inside the window adds to your streak. A miss ends the streak and costs a strike — the round ends when your strikes run out."}
+          </div>
+        </Card>
+        <Card style={{ marginBottom: 12 }}>
+          <SectionLabel>YOUR WINDOW — {baselineLabelFor(currentBaselineKey).toUpperCase()} BASELINE</SectionLabel>
+          <div style={{ fontFamily: DISP_FONT, fontSize: 26, marginTop: 4, color: COLORS.fairwayLight }}>within {winPct}%</div>
+          <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 12, color: COLORS.creamDim, marginTop: 4, lineHeight: 1.5 }}>
+            The {isP3 ? "Par" : "Bogey"} distance band for your baseline. At {ydsToUnitRound(midYds, units)}
+            {unit} a hit is {ydsToUnitRound(exBand[0], units)} to {ydsToUnitRound(exBand[1], units)}
+            {unit}. Change your baseline in Settings.
+          </div>
+        </Card>
+        <Card style={{ marginBottom: 12 }}>
+          <SectionLabel>TARGET YARDAGES</SectionLabel>
+          <div style={{ marginTop: 10 }}>
+            <YardagePicker
+              min={minYds}
+              max={maxYds}
+              onMin={(v) => {
+                setMinYds(v);
+                setActivePreset(null);
+              }}
+              onMax={(v) => {
+                setMaxYds(v);
+                setActivePreset(null);
+              }}
+              onPreset={(p) => {
+                setMinYds(p.min);
+                setMaxYds(p.max);
+                setActivePreset(p.label);
+              }}
+              activePresetLabel={activePreset}
+              flush
+            />
+          </div>
+        </Card>
+        {isP3 ? (
+          <Card style={{ marginBottom: 14 }}>
+            <SectionLabel>TOTAL SHOTS</SectionLabel>
+            <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+              {[15, 30].map((n) => (
+                <button key={n} onClick={() => setTotal(n)} style={rgChipStyle(total === n)}>
+                  {n}
+                </button>
+              ))}
+            </div>
+          </Card>
+        ) : (
+          <Card style={{ marginBottom: 14 }}>
+            <SectionLabel>STRIKES (MISSES BEFORE THE ROUND ENDS)</SectionLabel>
+            <div style={{ marginTop: 10 }}>
+              <RgStepper
+                value={`${strikes} ${strikes === 1 ? "strike" : "strikes"}`}
+                onMinus={() => setStrikes(Math.max(1, strikes - 1))}
+                onPlus={() => setStrikes(Math.min(5, strikes + 1))}
+              />
+            </div>
+          </Card>
+        )}
+        <button onClick={start} style={rgPrimaryBtn}>
+          START
+        </button>
+      </div>
+    );
+  }
+
+  if (phase === "done") {
+    const c = rangeGameCounts(shots);
+    return (
+      <div>
+        <RgHeader title={isP3 ? "ROUND COMPLETE" : "STREAK OVER"} subtitle={`${c.n} shots · ${baselineLabelFor(run.baseline)} ${isP3 ? "Par" : "Bogey"} band, within ${run.winPct}%`} />
+        <Card style={{ marginBottom: 12 }}>
+          <div style={{ textAlign: "center", marginBottom: 12 }}>
+            <div style={{ fontFamily: DISP_FONT, fontSize: 64, lineHeight: 1, color: COLORS.fairwayLight }}>{isP3 ? c.banked : c.best}</div>
+            <div style={{ fontFamily: DISP_FONT, fontSize: 11, letterSpacing: 1.5, color: COLORS.creamDim, marginTop: 4 }}>
+              {isP3 ? (c.banked === 1 ? "SET BANKED" : "SETS BANKED") : "BEST STREAK"}
+            </div>
+          </div>
+          <RedGreenBar left={c.s} mid={c.h} right={c.l} />
+        </Card>
+        {saveError && (
+          <div style={{ fontFamily: DISP_FONT, fontSize: 12, color: COLORS.flag, marginBottom: 10 }}>
+            Couldn't save this round — check your connection and try again.
+          </div>
+        )}
+        <button onClick={() => setPhase("setup")} style={rgPrimaryBtn}>
+          PLAY AGAIN
+        </button>
+      </div>
+    );
+  }
+
+  // play
+  const c = rangeGameCounts(shots);
+  const band = rangeGameBand(target, run.winPct);
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+        <div style={{ fontFamily: DISP_FONT, fontSize: 11, letterSpacing: 1.5, color: COLORS.creamDim }}>
+          {isP3 ? `SHOT ${c.n + 1} OF ${run.total} · ${c.banked} BANKED` : `SHOT ${c.n + 1}`}
+        </div>
+        <button onClick={exit} style={{ background: "none", border: "none", color: COLORS.creamDim, fontFamily: DISP_FONT, fontSize: 11, letterSpacing: 1, textDecoration: "underline", cursor: "pointer" }}>
+          EXIT
+        </button>
+      </div>
+      <Card style={{ marginBottom: 10, textAlign: "center" }}>
+        <div style={{ fontFamily: DISP_FONT, fontSize: 11, letterSpacing: 1.5, color: COLORS.sand }}>{isP3 ? "TARGET CARRY" : "NEW TARGET"}</div>
+        <div style={{ fontFamily: DISP_FONT, fontSize: 64, lineHeight: 1.05, color: COLORS.flag }}>
+          {ydsToUnitRound(target, units)}
+          <span style={{ fontSize: 22, color: COLORS.cream }}> {unit.toUpperCase()}</span>
+        </div>
+        <div style={{ fontFamily: DISP_FONT, fontSize: 14, color: COLORS.cream }}>
+          Window: {ydsToUnitRound(band[0], units)} to {ydsToUnitRound(band[1], units)} {unit}
+        </div>
+      </Card>
+
+      {isP3 ? (
+        <Card style={{ marginBottom: 10 }}>
+          <div style={{ display: "flex", justifyContent: "center", gap: 12 }}>
+            {[1, 2, 3].map((i) => (
+              <div
+                key={i}
+                style={{
+                  width: 44,
+                  height: 44,
+                  borderRadius: 22,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontFamily: DISP_FONT,
+                  fontSize: 20,
+                  border: i <= c.k ? `2px solid ${COLORS.fairway}` : `2px solid ${COLORS.creamDim}33`,
+                  background: i <= c.k ? COLORS.fairway : "transparent",
+                  color: i <= c.k ? COLORS.cream : COLORS.creamDim,
+                }}
+              >
+                {i}
+              </div>
+            ))}
+          </div>
+          <div style={{ textAlign: "center", marginTop: 8, fontFamily: DISP_FONT, fontSize: 12, letterSpacing: 1, color: c.k === 2 ? COLORS.sand : COLORS.cream }}>
+            {c.k === 0 ? "THREE IN A ROW TO BANK IT" : c.k === 1 ? "ONE DOWN — KEEP IT GOING" : "ONE TO BANK IT"}
+          </div>
+        </Card>
+      ) : (
+        <Card style={{ marginBottom: 10 }}>
+          <CompactStatStrip
+            style={{ marginTop: 0 }}
+            cells={[
+              { label: "STREAK", value: c.cur, color: COLORS.fairwayLight },
+              { label: "BEST", value: c.best, color: COLORS.sand },
+              { label: "SHOTS", value: c.n },
+            ]}
+          />
+          <div style={{ display: "flex", justifyContent: "center", gap: 8, marginTop: 10 }}>
+            {Array.from({ length: run.strikes }).map((_, i) => (
+              <div key={i} style={{ width: 14, height: 14, borderRadius: 7, background: i < c.strikes ? "transparent" : COLORS.flag, border: i < c.strikes ? `1.5px solid ${COLORS.creamDim}55` : "none" }} />
+            ))}
+          </div>
+          <div style={{ textAlign: "center", marginTop: 4, fontFamily: DISP_FONT, fontSize: 11, color: COLORS.creamDim }}>
+            {run.strikes - c.strikes === 1 ? "LAST STRIKE" : `${run.strikes - c.strikes} STRIKES LEFT`}
+          </div>
+        </Card>
+      )}
+
+      <div style={{ textAlign: "center", fontFamily: DISP_FONT, fontSize: 11, letterSpacing: 1.5, color: COLORS.creamDim, marginBottom: 8 }}>WHERE DID IT LAND?</div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1.2fr 1fr", gap: 8 }}>
+        {[
+          ["s", "SHORT", "below window"],
+          ["h", "IN WINDOW", ""],
+          ["l", "LONG", "above window"],
+        ].map(([r, label, sub]) => (
+          <button
+            key={r}
+            onClick={() => log(r)}
+            style={{
+              padding: "16px 4px",
+              borderRadius: 10,
+              border: r === "h" ? `1px solid ${COLORS.fairway}` : `1px solid ${COLORS.flag}`,
+              background: r === "h" ? COLORS.fairway : "transparent",
+              color: r === "h" ? COLORS.cream : COLORS.flag,
+              fontFamily: DISP_FONT,
+              fontSize: 15,
+              cursor: "pointer",
+              lineHeight: 1.2,
+            }}
+          >
+            {label}
+            {sub && <div style={{ fontSize: 9, opacity: 0.8, marginTop: 2 }}>{sub}</div>}
+          </button>
+        ))}
+      </div>
+      <div style={{ display: "flex", justifyContent: "center", gap: 18, marginTop: 8 }}>
+        <button onClick={undo} disabled={!shots.length} style={{ background: "none", border: "none", color: COLORS.creamDim, fontFamily: DISP_FONT, fontSize: 12, textDecoration: "underline", cursor: "pointer", opacity: shots.length ? 1 : 0.4 }}>
+          Undo last shot
+        </button>
+        <button onClick={() => finish(shots)} disabled={!shots.length} style={{ background: "none", border: "none", color: COLORS.creamDim, fontFamily: DISP_FONT, fontSize: 12, textDecoration: "underline", cursor: "pointer", opacity: shots.length ? 1 : 0.4 }}>
+          Finish round now
+        </button>
+      </div>
+      <Card style={{ marginTop: 10 }}>
+        <RedGreenBar left={c.s} mid={c.h} right={c.l} compact />
+      </Card>
+    </div>
+  );
+}
+
+function RangeGameRoundModal({ session, units, onClose, onSave }) {
+  const [shots, setShots] = useState(session.shots);
+  const unit = longUnitLabel(units);
+  const isP3 = session.kind === "pressure";
+  const c = rangeGameCounts(shots);
+  return (
+    <RgModalShell
+      title={new Date(session.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
+      subtitle={`${isP3 ? `${c.banked} sets banked` : `best streak ${c.best}`} · tap a result to amend it`}
+      onClose={onClose}
+      onSave={() => onSave(shots)}
+    >
+      {shots.map((sh, i) => {
+        const b = rangeGameBand(sh.t, session.winPct);
+        return (
+          <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 0", borderBottom: `1px solid ${COLORS.creamDim}1a` }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontFamily: DISP_FONT, fontSize: 13 }}>
+                {i + 1}. {ydsToUnitRound(sh.t, units)} {unit}
+              </div>
+              <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim }}>
+                {ydsToUnitRound(b[0], units)}–{ydsToUnitRound(b[1], units)}
+              </div>
+            </div>
+            {[
+              ["s", "SHORT"],
+              ["h", "HIT"],
+              ["l", "LONG"],
+            ].map(([r, label]) => (
+              <button
+                key={r}
+                onClick={() => setShots(shots.map((x, j) => (j === i ? { ...x, r } : x)))}
+                style={{
+                  padding: "7px 8px",
+                  borderRadius: 6,
+                  border: sh.r === r ? `1px solid ${r === "h" ? COLORS.fairwayLight : COLORS.flag}` : `1px solid ${COLORS.creamDim}33`,
+                  background: sh.r === r ? (r === "h" ? COLORS.fairway : COLORS.flag) : "transparent",
+                  color: sh.r === r ? COLORS.cream : COLORS.creamDim,
+                  fontFamily: DISP_FONT,
+                  fontSize: 10,
+                  cursor: "pointer",
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        );
+      })}
+    </RgModalShell>
+  );
+}
+
+function RangeGameAnalysisBody({ kind, units }) {
+  const isP3 = kind === "pressure";
+  const [history, loaded, save] = useStoredList(isP3 ? PRESSURE_KEY : STREAK_KEY);
+  const [timescale, setTimescale] = useState("all");
+  const [viewingId, setViewingId] = useState(null);
+
+  if (!loaded) return <div style={{ color: COLORS.creamDim, fontFamily: DISP_FONT }}>Loading rounds…</div>;
+  const filtered = filterByTimescale(history, timescale);
+  if (filtered.length === 0) {
+    return (
+      <div>
+        <TimescalePicker value={timescale} onChange={setTimescale} />
+        <div style={{ color: COLORS.creamDim, fontFamily: DISP_FONT, fontSize: 13, marginTop: 10 }}>
+          No {isP3 ? "Pressure Three" : "Streak"} rounds in this window yet. Play a round to see your analysis here.
+        </div>
+      </div>
+    );
+  }
+
+  const rows = filtered.map((s) => ({ s, c: rangeGameCounts(s.shots) }));
+  const tot = rows.reduce((a, r) => ({ s: a.s + r.c.s, h: a.h + r.c.h, l: a.l + r.c.l, n: a.n + r.c.n }), { s: 0, h: 0, l: 0, n: 0 });
+  const metric = (r) => (isP3 ? r.c.banked : r.c.best);
+  const best = Math.max(...rows.map(metric));
+  const avgMetric = rows.reduce((a, r) => a + metric(r), 0) / rows.length;
+  const trend = [...rows].reverse().map((r) => ({
+    dateLabel: new Date(r.s.date).toLocaleDateString(undefined, { day: "numeric", month: "short" }),
+    hitPct: r.c.n ? Math.round((r.c.h / r.c.n) * 100) : 0,
+  }));
+  const viewing = viewingId ? history.find((s) => s.id === viewingId) : null;
+
+  return (
+    <div>
+      <TimescalePicker value={timescale} onChange={setTimescale} />
+      <Card style={{ marginBottom: 12 }}>
+        <SectionLabel>OVERVIEW</SectionLabel>
+        <CompactStatStrip
+          cells={[
+            { label: "ROUNDS", value: rows.length },
+            { label: "IN WINDOW", value: `${tot.n ? Math.round((tot.h / tot.n) * 100) : 0}%`, color: COLORS.fairwayLight },
+            { label: isP3 ? "BEST SETS" : "BEST STREAK", value: best, color: COLORS.sand },
+            { label: isP3 ? "AVG SETS" : "AVG BEST", value: avgMetric.toFixed(1) },
+          ]}
+        />
+      </Card>
+      <Card style={{ marginBottom: 12 }}>
+        <SectionLabel>WHERE EVERY SHOT LANDED</SectionLabel>
+        <div style={{ marginTop: 10 }}>
+          <RedGreenBar left={tot.s} mid={tot.h} right={tot.l} />
+        </div>
+      </Card>
+      <Card style={{ marginBottom: 12 }}>
+        <SectionLabel>IN-WINDOW % OVER TIME</SectionLabel>
+        <div style={{ height: 180, marginTop: 10 }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={trend} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+              <CartesianGrid stroke={`${COLORS.creamDim}22`} vertical={false} />
+              <XAxis dataKey="dateLabel" tick={{ fill: COLORS.creamDim, fontSize: 10, fontFamily: DISP_FONT }} axisLine={{ stroke: `${COLORS.creamDim}33` }} tickLine={false} />
+              <YAxis domain={[0, 100]} tick={{ fill: COLORS.creamDim, fontSize: 10, fontFamily: DISP_FONT }} axisLine={{ stroke: `${COLORS.creamDim}33` }} tickLine={false} />
+              <Tooltip content={<ChartTooltip suffix="%" />} />
+              <Line type="monotone" dataKey="hitPct" stroke={COLORS.fairwayLight} strokeWidth={2} dot={{ fill: COLORS.fairwayLight, r: 3 }} activeDot={{ r: 5 }} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </Card>
+      <SectionLabel>ALL ROUNDS — TAP TO VIEW / AMEND</SectionLabel>
+      <div style={{ marginTop: 8 }}>
+        {rows.map(({ s, c }) => (
+          <SwipeToDelete key={s.id} onDelete={() => save(history.filter((h) => h.id !== s.id))} style={{ marginBottom: 8 }}>
+            <Card onClick={() => setViewingId(s.id)} style={{ marginBottom: 8, cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <div style={{ fontFamily: DISP_FONT, fontSize: 14 }}>{new Date(s.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}</div>
+                <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim }}>
+                  {c.n} shots · {baselineLabelFor(s.baseline)} · within {s.winPct}%
+                </div>
+              </div>
+              <div style={{ fontFamily: DISP_FONT, fontSize: 18, color: COLORS.fairwayLight, marginRight: 18, textAlign: "right" }}>
+                {metric({ c })}
+                <span style={{ fontSize: 10, color: COLORS.creamDim }}> {isP3 ? "sets" : "best"}</span>
+              </div>
+            </Card>
+          </SwipeToDelete>
+        ))}
+      </div>
+      {viewing && (
+        <RangeGameRoundModal
+          session={viewing}
+          units={units}
+          onClose={() => setViewingId(null)}
+          onSave={(shots) => {
+            save(history.map((h) => (h.id === viewing.id ? { ...h, shots } : h)));
+            setViewingId(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+// ---------- Landing Zone (Short Game) ----------
+
+function LandingZoneDiagram({ w, n, edgeText, highlight, units }) {
+  const unit = longUnitLabel(units);
+  const total = n * w;
+  const Y = Math.min(34, 190 / total);
+  const edge = 40 + total * Y;
+  const rect = [];
+  for (let k = 1; k <= n; k++) {
+    const yt = edge - k * w * Y;
+    const h = w * Y;
+    const on = highlight === k;
+    rect.push(
+      <g key={k}>
+        <rect x="52" y={yt} width="256" height={h} fill={on ? COLORS.flag : COLORS.sand} opacity={on ? 0.75 : k % 2 ? 0.32 : 0.22} />
+        <line x1="52" y1={yt} x2="308" y2={yt} stroke={COLORS.cream} opacity="0.6" />
+        <text x="62" y={yt + h / 2 + 5} fill={COLORS.cream} fontSize="15" fontWeight="800">
+          Z{k}
+        </text>
+        <text x="302" y={yt + h / 2 + 4} textAnchor="end" fill={COLORS.cream} fontSize="11">
+          {fmt1(ydsToUnit((k - 1) * w, units))}-{fmt1(ydsToUnit(k * w, units))} {unit} in
+        </text>
+      </g>
+    );
+  }
+  const yc = highlight ? edge - (highlight - 0.5) * w * Y : 0;
+  return (
+    <svg viewBox="0 0 320 270" width="100%" style={{ display: "block" }}>
+      <rect width="320" height={edge} fill="#2d6a4f" />
+      <rect y={edge} width="320" height={270 - edge} fill="#3d5a3a" />
+      <rect y={edge} width="320" height="8" fill="#4f7d4a" />
+      {rect}
+      <line x1="0" y1={edge} x2="320" y2={edge} stroke={COLORS.cream} strokeWidth="2" strokeDasharray="6 4" />
+      <text x="8" y={edge - 6} fill={COLORS.cream} fontSize="9" fontWeight="700" letterSpacing="1">
+        EDGE
+      </text>
+      <text x="8" y="14" fill={COLORS.cream} fontSize="10" opacity="0.7" letterSpacing="1">
+        GREEN
+      </text>
+      <text x="312" y={edge + 20} textAnchor="end" fill={COLORS.cream} fontSize="10" opacity="0.75" letterSpacing="1">
+        FRINGE
+      </text>
+      <circle cx="30" cy="252" r="6" fill="#fff" stroke="#1C1C1A" strokeWidth="1.5" />
+      <text x="42" y="256" fill={COLORS.cream} fontSize="10" opacity="0.85">
+        {edgeText} carry to edge
+      </text>
+      {highlight ? (
+        <g>
+          <path d={`M36 246 Q 28 ${(edge + yc) / 2 - 10} 33 ${yc + 6}`} fill="none" stroke={COLORS.cream} strokeWidth="2" strokeDasharray="4 4" />
+          <circle cx="33" cy={yc} r="6" fill="#fff" stroke="#1C1C1A" strokeWidth="1.5" />
+        </g>
+      ) : null}
+    </svg>
+  );
+}
+
+function LandingZoneScreen({ units }) {
+  const unit = longUnitLabel(units);
+  const [phase, setPhase] = useState("setup");
+  const [w, setW] = useState(2);
+  const [n, setN] = useState(3);
+  const [order, setOrder] = useState("random");
+  const [edgeDisp, setEdgeDisp] = useState(() => ydsToUnitRound(12, units));
+  const [count, setCount] = useState(20);
+  const [run, setRun] = useState(null);
+  const [shots, setShots] = useState([]);
+  const [target, setTarget] = useState(1);
+  const [seq, setSeq] = useState([]);
+  const [saveError, setSaveError] = useState(false);
+  const finishedRef = useRef(false);
+
+  function buildSeq(zones, total) {
+    const up = [];
+    for (let i = 1; i <= zones; i++) up.push(i);
+    const down = [];
+    for (let i = zones - 1; i >= 2; i--) down.push(i);
+    const cyc = up.concat(down);
+    let out = [];
+    while (out.length < total + 2) out = out.concat(cyc);
+    return out;
+  }
+  function pick(prevShots, r) {
+    if (r.order === "ladder") return r.seq[prevShots.length];
+    const prev = prevShots.length ? prevShots[prevShots.length - 1].t : 0;
+    let t;
+    do {
+      t = 1 + Math.floor(Math.random() * r.n);
+    } while (t === prev && r.n > 1);
+    return t;
+  }
+
+  function start() {
+    const r = { w, n, order, count, edge: unitToYds(edgeDisp, units), seq: buildSeq(n, count) };
+    finishedRef.current = false;
+    setRun(r);
+    setShots([]);
+    setSaveError(false);
+    setTarget(pick([], r));
+    setPhase("play");
+  }
+
+  async function finish(finalShots) {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    if (finalShots.length > 0) {
+      const session = { id: uid(), date: new Date().toISOString(), w: run.w, n: run.n, edge: run.edge, order: run.order, count: run.count, shots: finalShots };
+      try {
+        await appendStoredSession(LANDING_ZONE_KEY, session);
+      } catch (e) {
+        setSaveError(true);
+      }
+    }
+    setShots(finalShots);
+    setPhase("done");
+  }
+
+  function log(l) {
+    const next = [...shots, { t: target, l }];
+    if (next.length >= run.count) {
+      finish(next);
+      return;
+    }
+    setShots(next);
+    setTarget(pick(next, run));
+  }
+  function undo() {
+    if (!shots.length) return;
+    const last = shots[shots.length - 1];
+    setShots(shots.slice(0, -1));
+    setTarget(last.t);
+  }
+  function exit() {
+    if (shots.length && !window.confirm("Leave this round without saving?")) return;
+    setPhase("setup");
+  }
+
+  if (phase === "setup") {
+    return (
+      <div>
+        <RgHeader title="LANDING ZONE" subtitle="Move your landing spot between zones" />
+        <Card style={{ marginBottom: 12 }}>
+          <LandingZoneDiagram w={w} n={n} edgeText={`${edgeDisp} ${unit}`} highlight={0} units={units} />
+        </Card>
+        <Card style={{ marginBottom: 12 }}>
+          <SectionLabel>ZONE WIDTH</SectionLabel>
+          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+            {[1, 2, 3].map((x) => (
+              <button key={x} onClick={() => setW(x)} style={rgChipStyle(w === x)}>
+                {fmt1(ydsToUnit(x, units))} {unit}
+                <div style={{ fontSize: 9, opacity: 0.8, marginTop: 2 }}>{x === 1 ? "Hardest" : x === 3 ? "Easiest" : " "}</div>
+              </button>
+            ))}
+          </div>
+        </Card>
+        <Card style={{ marginBottom: 12 }}>
+          <SectionLabel>NUMBER OF ZONES</SectionLabel>
+          <div style={{ marginTop: 10 }}>
+            <RgStepper value={n} width={60} onMinus={() => setN(Math.max(2, n - 1))} onPlus={() => setN(Math.min(5, n + 1))} />
+          </div>
+          <div style={{ fontFamily: DISP_FONT, fontSize: 11, color: COLORS.creamDim, textAlign: "center", marginTop: 8 }}>
+            {n} zones × {fmt1(ydsToUnit(w, units))} {unit} = {fmt1(ydsToUnit(n * w, units))} {unit} deep from the edge of the green
+          </div>
+        </Card>
+        <Card style={{ marginBottom: 12 }}>
+          <SectionLabel>CALLING ORDER</SectionLabel>
+          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+            <button onClick={() => setOrder("random")} style={rgChipStyle(order === "random")}>
+              Random
+              <div style={{ fontSize: 9, opacity: 0.8, marginTop: 2 }}>Never the same twice</div>
+            </button>
+            <button onClick={() => setOrder("ladder")} style={rgChipStyle(order === "ladder")}>
+              Ladder
+              <div style={{ fontSize: 9, opacity: 0.8, marginTop: 2 }}>Up, then back down</div>
+            </button>
+          </div>
+        </Card>
+        <Card style={{ marginBottom: 12 }}>
+          <SectionLabel>CARRY TO THE EDGE OF THE GREEN ({unit.toUpperCase()})</SectionLabel>
+          <div style={{ marginTop: 10 }}>
+            <RgStepper value={edgeDisp} width={60} onMinus={() => setEdgeDisp(Math.max(3, edgeDisp - 1))} onPlus={() => setEdgeDisp(Math.min(40, edgeDisp + 1))} />
+          </div>
+          <div style={{ fontFamily: DISP_FONT, fontSize: 11, color: COLORS.creamDim, textAlign: "center", marginTop: 8 }}>
+            Stay in one spot. Change the landing spot with loft, swing length or club.
+          </div>
+        </Card>
+        <Card style={{ marginBottom: 14 }}>
+          <SectionLabel>NUMBER OF SHOTS</SectionLabel>
+          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+            {[10, 20].map((x) => (
+              <button key={x} onClick={() => setCount(x)} style={rgChipStyle(count === x)}>
+                {x}
+              </button>
+            ))}
+          </div>
+        </Card>
+        <button onClick={start} style={rgPrimaryBtn}>
+          START
+        </button>
+      </div>
+    );
+  }
+
+  if (phase === "done") {
+    const c = lzCounts(shots);
+    return (
+      <div>
+        <RgHeader title="ROUND COMPLETE" subtitle={`${c.n} shots · ${run.n} zones × ${fmt1(ydsToUnit(run.w, units))} ${unit} · ${ydsToUnitRound(run.edge, units)} ${unit} to the edge`} />
+        <Card style={{ marginBottom: 12 }}>
+          <div style={{ textAlign: "center", marginBottom: 12 }}>
+            <div style={{ fontFamily: DISP_FONT, fontSize: 64, lineHeight: 1, color: COLORS.fairwayLight }}>{c.n ? Math.round((c.h / c.n) * 100) : 0}%</div>
+            <div style={{ fontFamily: DISP_FONT, fontSize: 11, letterSpacing: 1.5, color: COLORS.creamDim, marginTop: 4 }}>ZONE HIT</div>
+          </div>
+          <RedGreenBar left={c.s} mid={c.h} right={c.l} labels={["SHORT", "ZONE HIT", "LONG"]} />
+        </Card>
+        {saveError && (
+          <div style={{ fontFamily: DISP_FONT, fontSize: 12, color: COLORS.flag, marginBottom: 10 }}>Couldn't save this round — check your connection and try again.</div>
+        )}
+        <button onClick={() => setPhase("setup")} style={rgPrimaryBtn}>
+          PLAY AGAIN
+        </button>
+      </div>
+    );
+  }
+
+  const c = lzCounts(shots);
+  const prev = shots.length ? shots[shots.length - 1].t : 0;
+  const lo = run.edge + (target - 1) * run.w;
+  const hi = run.edge + target * run.w;
+  const move = !prev ? "FIRST SHOT" : target > prev ? `MOVE UP  Z${prev} › Z${target}` : target < prev ? `MOVE DOWN  Z${prev} › Z${target}` : "SAME ZONE AGAIN";
+  const opts = [{ l: 0, label: "SHORT", sub: "before edge", miss: true }];
+  for (let k = 1; k <= run.n; k++) opts.push({ l: k, label: `Z${k}`, sub: `${fmt1(ydsToUnit((k - 1) * run.w, units))}-${fmt1(ydsToUnit(k * run.w, units))} ${unit}` });
+  opts.push({ l: run.n + 1, label: "LONG", sub: `past Z${run.n}`, miss: true });
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+        <div style={{ fontFamily: DISP_FONT, fontSize: 11, letterSpacing: 1.5, color: COLORS.creamDim }}>SHOT {c.n + 1} OF {run.count}</div>
+        <button onClick={exit} style={{ background: "none", border: "none", color: COLORS.creamDim, fontFamily: DISP_FONT, fontSize: 11, letterSpacing: 1, textDecoration: "underline", cursor: "pointer" }}>
+          EXIT
+        </button>
+      </div>
+      <Card style={{ marginBottom: 10, textAlign: "center" }}>
+        <div style={{ fontFamily: DISP_FONT, fontSize: 11, letterSpacing: 1.5, color: COLORS.sand }}>LAND IT IN</div>
+        <div style={{ fontFamily: DISP_FONT, fontSize: 52, lineHeight: 1.05, color: COLORS.flag }}>ZONE {target}</div>
+        <div style={{ fontFamily: DISP_FONT, fontSize: 14, color: COLORS.cream }}>
+          {ydsToUnitRound(lo, units)} to {ydsToUnitRound(hi, units)} {unit} total carry
+        </div>
+        <div style={{ display: "inline-block", marginTop: 8, fontFamily: DISP_FONT, fontSize: 11, letterSpacing: 1, padding: "3px 10px", borderRadius: 14, border: `1px solid ${COLORS.creamDim}44` }}>{move}</div>
+      </Card>
+      <Card style={{ marginBottom: 10 }}>
+        <LandingZoneDiagram w={run.w} n={run.n} edgeText={`${ydsToUnitRound(run.edge, units)} ${unit}`} highlight={target} units={units} />
+      </Card>
+      <div style={{ textAlign: "center", fontFamily: DISP_FONT, fontSize: 11, letterSpacing: 1.5, color: COLORS.creamDim, marginBottom: 8 }}>WHERE DID IT FIRST LAND?</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
+        {opts.map((o) => (
+          <button
+            key={o.l}
+            onClick={() => log(o.l)}
+            style={{
+              padding: "14px 4px",
+              borderRadius: 10,
+              border: o.miss ? `1px solid ${COLORS.flag}` : `1px solid ${COLORS.fairway}`,
+              background: "transparent",
+              color: o.miss ? COLORS.flag : COLORS.cream,
+              fontFamily: DISP_FONT,
+              fontSize: 15,
+              cursor: "pointer",
+              lineHeight: 1.2,
+            }}
+          >
+            {o.label}
+            <div style={{ fontSize: 9, color: COLORS.creamDim, marginTop: 2 }}>{o.sub}</div>
+          </button>
+        ))}
+      </div>
+      <div style={{ display: "flex", justifyContent: "center", gap: 18, marginTop: 8 }}>
+        <button onClick={undo} disabled={!shots.length} style={{ background: "none", border: "none", color: COLORS.creamDim, fontFamily: DISP_FONT, fontSize: 12, textDecoration: "underline", cursor: "pointer", opacity: shots.length ? 1 : 0.4 }}>
+          Undo last shot
+        </button>
+        <button onClick={() => finish(shots)} disabled={!shots.length} style={{ background: "none", border: "none", color: COLORS.creamDim, fontFamily: DISP_FONT, fontSize: 12, textDecoration: "underline", cursor: "pointer", opacity: shots.length ? 1 : 0.4 }}>
+          Finish round now
+        </button>
+      </div>
+      <Card style={{ marginTop: 10 }}>
+        <RedGreenBar left={c.s} mid={c.h} right={c.l} labels={["SHORT", "ZONE HIT", "LONG"]} compact />
+      </Card>
+    </div>
+  );
+}
+
+function LandingZoneRoundModal({ session, units, onClose, onSave }) {
+  const [shots, setShots] = useState(session.shots);
+  const c = lzCounts(shots);
+  const opts = [0];
+  for (let k = 1; k <= session.n; k++) opts.push(k);
+  opts.push(session.n + 1);
+  const name = (l) => (l === 0 ? "S" : l === session.n + 1 ? "L" : `Z${l}`);
+  return (
+    <RgModalShell
+      title={new Date(session.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
+      subtitle={`${c.h} of ${c.n} in the called zone · tap where it landed to amend`}
+      onClose={onClose}
+      onSave={() => onSave(shots)}
+    >
+      {shots.map((sh, i) => (
+        <div key={i} style={{ display: "flex", alignItems: "center", gap: 4, padding: "7px 0", borderBottom: `1px solid ${COLORS.creamDim}1a` }}>
+          <div style={{ fontFamily: DISP_FONT, fontSize: 12, width: 62, flexShrink: 0 }}>
+            {i + 1}. Z{sh.t}
+          </div>
+          <div style={{ display: "flex", gap: 3, flex: 1, flexWrap: "wrap" }}>
+            {opts.map((l) => {
+              const on = sh.l === l;
+              const miss = l === 0 || l === session.n + 1;
+              return (
+                <button
+                  key={l}
+                  onClick={() => setShots(shots.map((x, j) => (j === i ? { ...x, l } : x)))}
+                  style={{
+                    padding: "6px 7px",
+                    borderRadius: 6,
+                    border: on ? `1px solid ${miss ? COLORS.flag : COLORS.fairwayLight}` : `1px solid ${COLORS.creamDim}33`,
+                    background: on ? (miss ? COLORS.flag : COLORS.fairway) : "transparent",
+                    color: on ? COLORS.cream : COLORS.creamDim,
+                    fontFamily: DISP_FONT,
+                    fontSize: 10,
+                    cursor: "pointer",
+                  }}
+                >
+                  {name(l)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </RgModalShell>
+  );
+}
+
+function LandingZoneAnalysisBody({ units }) {
+  const [history, loaded, save] = useStoredList(LANDING_ZONE_KEY);
+  const [timescale, setTimescale] = useState("all");
+  const [viewingId, setViewingId] = useState(null);
+  const unit = longUnitLabel(units);
+
+  if (!loaded) return <div style={{ color: COLORS.creamDim, fontFamily: DISP_FONT }}>Loading rounds…</div>;
+  const filtered = filterByTimescale(history, timescale);
+  if (filtered.length === 0) {
+    return (
+      <div>
+        <TimescalePicker value={timescale} onChange={setTimescale} />
+        <div style={{ color: COLORS.creamDim, fontFamily: DISP_FONT, fontSize: 13, marginTop: 10 }}>No Landing Zone rounds in this window yet. Play a round to see your analysis here.</div>
+      </div>
+    );
+  }
+  const rows = filtered.map((s) => ({ s, c: lzCounts(s.shots) }));
+  const tot = rows.reduce((a, r) => ({ s: a.s + r.c.s, h: a.h + r.c.h, l: a.l + r.c.l, n: a.n + r.c.n }), { s: 0, h: 0, l: 0, n: 0 });
+  const pct = (r) => (r.c.n ? Math.round((r.c.h / r.c.n) * 100) : 0);
+  const trend = [...rows].reverse().map((r) => ({ dateLabel: new Date(r.s.date).toLocaleDateString(undefined, { day: "numeric", month: "short" }), hitPct: pct(r) }));
+  const viewing = viewingId ? history.find((s) => s.id === viewingId) : null;
+  return (
+    <div>
+      <TimescalePicker value={timescale} onChange={setTimescale} />
+      <Card style={{ marginBottom: 12 }}>
+        <SectionLabel>OVERVIEW</SectionLabel>
+        <CompactStatStrip
+          cells={[
+            { label: "ROUNDS", value: rows.length },
+            { label: "ZONE HIT", value: `${tot.n ? Math.round((tot.h / tot.n) * 100) : 0}%`, color: COLORS.fairwayLight },
+            { label: "BEST", value: `${Math.max(...rows.map(pct))}%`, color: COLORS.sand },
+            { label: "SHOTS", value: tot.n },
+          ]}
+        />
+      </Card>
+      <Card style={{ marginBottom: 12 }}>
+        <SectionLabel>WHERE EVERY SHOT LANDED</SectionLabel>
+        <div style={{ marginTop: 10 }}>
+          <RedGreenBar left={tot.s} mid={tot.h} right={tot.l} labels={["SHORT", "ZONE HIT", "LONG"]} />
+        </div>
+      </Card>
+      <Card style={{ marginBottom: 12 }}>
+        <SectionLabel>ZONE HIT % OVER TIME</SectionLabel>
+        <div style={{ height: 180, marginTop: 10 }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={trend} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+              <CartesianGrid stroke={`${COLORS.creamDim}22`} vertical={false} />
+              <XAxis dataKey="dateLabel" tick={{ fill: COLORS.creamDim, fontSize: 10, fontFamily: DISP_FONT }} axisLine={{ stroke: `${COLORS.creamDim}33` }} tickLine={false} />
+              <YAxis domain={[0, 100]} tick={{ fill: COLORS.creamDim, fontSize: 10, fontFamily: DISP_FONT }} axisLine={{ stroke: `${COLORS.creamDim}33` }} tickLine={false} />
+              <Tooltip content={<ChartTooltip suffix="%" />} />
+              <Line type="monotone" dataKey="hitPct" stroke={COLORS.fairwayLight} strokeWidth={2} dot={{ fill: COLORS.fairwayLight, r: 3 }} activeDot={{ r: 5 }} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </Card>
+      <SectionLabel>ALL ROUNDS — TAP TO VIEW / AMEND</SectionLabel>
+      <div style={{ marginTop: 8 }}>
+        {rows.map(({ s, c }) => (
+          <SwipeToDelete key={s.id} onDelete={() => save(history.filter((h) => h.id !== s.id))} style={{ marginBottom: 8 }}>
+            <Card onClick={() => setViewingId(s.id)} style={{ marginBottom: 8, cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <div style={{ fontFamily: DISP_FONT, fontSize: 14 }}>{new Date(s.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}</div>
+                <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim }}>
+                  {c.n} shots · {s.n} zones × {fmt1(ydsToUnit(s.w, units))} {unit}
+                </div>
+              </div>
+              <div style={{ fontFamily: DISP_FONT, fontSize: 18, color: COLORS.fairwayLight, marginRight: 18 }}>{c.n ? Math.round((c.h / c.n) * 100) : 0}%</div>
+            </Card>
+          </SwipeToDelete>
+        ))}
+      </div>
+      {viewing && (
+        <LandingZoneRoundModal
+          session={viewing}
+          units={units}
+          onClose={() => setViewingId(null)}
+          onSave={(shots) => {
+            save(history.map((h) => (h.id === viewing.id ? { ...h, shots } : h)));
+            setViewingId(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+// ---------- New menu icons (same 24px line style as the other section icons) ----------
+function PressureThreeIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={COLORS.fairway} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="7" r="5" />
+      <circle cx="12" cy="7" r="1.4" fill={COLORS.fairway} stroke="none" />
+      <circle cx="5" cy="19" r="2" />
+      <circle cx="12" cy="19" r="2" />
+      <circle cx="19" cy="19" r="2" />
+    </svg>
+  );
+}
+function StreakIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={COLORS.fairway} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="3,19 8,13 12,16 20,6" />
+      <circle cx="3" cy="19" r="1.3" fill={COLORS.fairway} stroke="none" />
+      <circle cx="8" cy="13" r="1.3" fill={COLORS.fairway} stroke="none" />
+      <circle cx="12" cy="16" r="1.3" fill={COLORS.fairway} stroke="none" />
+      <path d="M16 6 L20 6 L20 10" />
+    </svg>
+  );
+}
+function LandingZoneIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={COLORS.fairway} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="3" y1="4" x2="21" y2="4" />
+      <line x1="3" y1="8" x2="21" y2="8" />
+      <line x1="3" y1="12" x2="21" y2="12" />
+      <line x1="3" y1="16" x2="21" y2="16" strokeDasharray="3 3" />
+      <circle cx="12" cy="20" r="1.6" fill={COLORS.fairway} stroke="none" />
+    </svg>
+  );
+}
+
+// ---------- Shared tile list (Range menu, Short Game menu, Analysis navigation) ----------
+function ChooseTile({ o, onSelect }) {
+  const stored = useStoredCount(o.countKey);
+  const count = o.countKey ? stored : o.count;
+  const sub = o.meta ? (count == null ? o.subtitle : `${count} ${count === 1 ? "session" : "sessions"}`) : o.subtitle;
+  return (
+    <div
+      onClick={() => onSelect(o)}
+      style={{
+        position: "relative",
+        borderRadius: 14,
+        padding: 14,
+        boxSizing: "border-box",
+        cursor: "pointer",
+        border: `1px solid ${COLORS.creamDim}22`,
+        background: `${COLORS.turf}66`,
+      }}
+    >
+      <div style={{ width: 36, height: 36, borderRadius: 10, background: `${COLORS.fairway}26`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <o.Icon />
+      </div>
+      {o.isNew && (
+        <div style={{ position: "absolute", top: 12, right: 12, background: COLORS.flag, color: COLORS.cream, fontFamily: DISP_FONT, fontSize: 9, letterSpacing: 1.2, padding: "2px 7px", borderRadius: 4 }}>NEW</div>
+      )}
+      <div style={{ marginTop: 10 }}>
+        <div style={{ fontFamily: DISP_FONT, fontWeight: 700, fontSize: 18, letterSpacing: 0.5, lineHeight: 1.1, color: COLORS.cream }}>{o.label}</div>
+        <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.creamDim, marginTop: 3 }}>{o.subtitle}</div>
+        {o.meta && count != null && (
+          <div style={{ fontFamily: DISP_FONT, fontSize: 10, color: COLORS.fairwayLight, marginTop: 3 }}>{sub}</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ChooseTileList({ options, onSelect }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      {options.map((o) => (
+        <ChooseTile key={o.key} o={o} onSelect={onSelect} />
+      ))}
+    </div>
+  );
+}
+
+function ShortGameChooseScreen({ onNavigate }) {
+  const options = [
+    { key: "chip", label: "CHIP & PITCH", subtitle: "Random lie and distance, tracked by lie", screen: "shortgame", Icon: ShortGameIcon },
+    { key: "lz", label: "LANDING ZONE", subtitle: "Land it in a called zone from the edge of the green", screen: "landingZone", Icon: LandingZoneIcon, isNew: true },
+  ];
+  return (
+    <div>
+      <div style={{ marginBottom: 14 }}>
+        <div style={{ fontFamily: DISP_FONT, fontSize: 24, letterSpacing: 1, lineHeight: 1 }}>SHORT GAME</div>
+        <div style={{ fontFamily: DISP_FONT, fontSize: 11, color: COLORS.creamDim, marginTop: 2 }}>Choose what you're working on</div>
+      </div>
+      <ChooseTileList options={options} onSelect={(o) => onNavigate(o.screen)} />
+    </div>
+  );
+}
+
 function RangeChooseScreen({ onNavigate }) {
   const options = [
     {
@@ -16363,6 +17662,22 @@ function RangeChooseScreen({ onNavigate }) {
       screen: "nineBall",
       Icon: NineBallIcon,
     },
+    {
+      key: "pressure",
+      label: "PRESSURE THREE",
+      subtitle: "Three in a row inside the window banks a set",
+      screen: "pressureThree",
+      Icon: PressureThreeIcon,
+      isNew: true,
+    },
+    {
+      key: "streak",
+      label: "STREAK",
+      subtitle: "A new target every shot — keep the run alive",
+      screen: "streak",
+      Icon: StreakIcon,
+      isNew: true,
+    },
   ];
   return (
     <div>
@@ -16372,54 +17687,7 @@ function RangeChooseScreen({ onNavigate }) {
           Choose what you're working on
         </div>
       </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        {options.map((o) => (
-          <div
-            key={o.key}
-            onClick={() => onNavigate(o.screen)}
-            style={{
-              position: "relative",
-              borderRadius: 14,
-              padding: 14,
-              boxSizing: "border-box",
-              cursor: "pointer",
-              border: `1px solid ${COLORS.creamDim}22`,
-              background: `${COLORS.turf}66`,
-            }}
-          >
-            <div
-              style={{
-                width: 36,
-                height: 36,
-                borderRadius: 10,
-                background: `${COLORS.fairway}26`,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <o.Icon />
-            </div>
-            <div style={{ marginTop: 10 }}>
-              <div
-                style={{
-                  fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-                  fontWeight: 700,
-                  fontSize: 18,
-                  letterSpacing: 0.5,
-                  lineHeight: 1.1,
-                  color: COLORS.cream,
-                }}
-              >
-                {o.label}
-              </div>
-              <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 10, color: COLORS.creamDim, marginTop: 3 }}>
-                {o.subtitle}
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
+      <ChooseTileList options={options} onSelect={(o) => onNavigate(o.screen)} />
     </div>
   );
 }
