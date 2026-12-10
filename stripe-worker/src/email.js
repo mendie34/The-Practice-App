@@ -44,7 +44,7 @@ const kv = (rows) =>
     .map(([k, v]) => `<tr><td style="padding:7px 0;color:#9a9a94;font-size:14px;width:38%;vertical-align:top">${k}</td><td style="padding:7px 0;color:${CREAM};font-size:14px;font-weight:600">${v}</td></tr>`)
     .join("")}</table>`;
 
-function layout({ title, preheader, body, footerReason, unsubUrl }) {
+function layout({ title, preheader, body, footerReason, unsubUrl, unsubLabel = "Unsubscribe from monthly summaries" }) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>${esc(title)}</title></head>
 <body style="margin:0;padding:0;background:#141413;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
@@ -61,7 +61,7 @@ function layout({ title, preheader, body, footerReason, unsubUrl }) {
   ${body}
   <tr><td style="background:#161615;padding:18px 24px;border-top:1px solid #2e2e2b">
     <p style="margin:0 0 6px;font-size:12px;line-height:1.6;color:#77776f">${footerReason}</p>
-    <p style="margin:0;font-size:12px;line-height:1.6;color:#77776f"><a href="${SITE_URL}/terms.html" style="color:#9a9a94">Terms</a> &middot; <a href="${SITE_URL}/privacy.html" style="color:#9a9a94">Privacy</a> &middot; <a href="${SITE_URL}/refunds.html" style="color:#9a9a94">Refunds</a>${unsubUrl ? ` &middot; <a href="${unsubUrl}" style="color:#9a9a94">Unsubscribe from monthly summaries</a>` : ""}<br>&copy; 2026 Samuel Mendoza, trading as The Practice App, 46 Bath Road, Swindon SN1 4AY</p>
+    <p style="margin:0;font-size:12px;line-height:1.6;color:#77776f"><a href="${SITE_URL}/terms.html" style="color:#9a9a94">Terms</a> &middot; <a href="${SITE_URL}/privacy.html" style="color:#9a9a94">Privacy</a> &middot; <a href="${SITE_URL}/refunds.html" style="color:#9a9a94">Refunds</a>${unsubUrl ? ` &middot; <a href="${unsubUrl}" style="color:#9a9a94">${unsubLabel}</a>` : ""}<br>&copy; 2026 Samuel Mendoza, trading as The Practice App, 46 Bath Road, Swindon SN1 4AY</p>
   </td></tr>
 </table>
 </td></tr></table>
@@ -650,6 +650,127 @@ export function monthlyEmail(info) {
     "Sam, The Practice App",
     ...(info.unsubUrl ? ["", `Unsubscribe from monthly summaries: ${info.unsubUrl}`] : []),
   ].filter((l) => l !== null).join("\n");
+  return { subject, html, text };
+}
+
+
+// ======================================================================
+// 4. One-off announcements, sent as Resend Broadcasts (Resend fills in the name and the unsubscribe link).
+// ======================================================================
+const BC_NAME = "{{{FIRST_NAME|there}}}";
+const BC_UNSUB = "{{{RESEND_UNSUBSCRIBE_URL}}}";
+
+export function waitlistEmail() {
+  const subject = "The Practice App is live: your 30-day free trial is waiting";
+  const body = [
+    section(
+      `<h1 style="margin:0 0 14px;font-size:24px;line-height:1.25;color:${CREAM}">It is live. Thanks for waiting.</h1>
+       ${p(`Hi ${BC_NAME},`)}
+       ${p("You joined the waitlist for The Practice App, and today it opens to everyone. It scores every drill like a round, so you can see which shots cost you strokes and prove you are getting better.")}`,
+      "30px 24px 8px"
+    ),
+    section(img(`${IMG}/hero-phones-v2.jpg`, "Landing Zone and Pressure Three in The Practice App"), "0 24px 8px"),
+    section(
+      `${h2("What is inside")}
+       ${bullets([
+         "<strong>Range, short game, putting and yardages</strong>, all scored on the same strokes gained scale.",
+         "<strong>New pressure games:</strong> Pressure Three, Streak and Landing Zone.",
+         "<strong>Your real miss:</strong> dispersion and miss patterns that show where the ball actually goes.",
+         "<strong>Compete mode</strong> to play friends head to head, and a way to connect your coach.",
+       ])}`,
+      "14px 24px 4px"
+    ),
+    section(
+      `${h2("Get started in two minutes")}
+       ${button(APP_URL + "/", "Open The Practice App")}
+       ${steps([
+         ["Create your account", "Then look around with a sample player before you pay anything."],
+         ["Start your 30-day free trial", "You add a card, but you are not charged until the trial ends. Cancel any time before then in Settings."],
+         ["Put it on your phone", "<strong>iPhone:</strong> open it in Safari, tap Share, then Add to Home Screen. <strong>Android:</strong> open it in Chrome and tap Install. Nothing to download from the App Store."],
+       ])}`,
+      "14px 24px 4px"
+    ),
+    section(
+      panel("After the trial", `${kv([["Monthly", `${PLANS.monthly.price} a month`], ["Yearly", `${PLANS.yearly.price} a year`], ["Yearly with a coach", `${PLANS.yearly_coach.price} a year (name your coach when you sign up)`]])}`),
+      "10px 24px 8px"
+    ),
+    section(`<div style="background:#1f3a2d;border:1px solid #2f5240;border-radius:12px;padding:18px 18px 6px">${whyVariedHtml}</div>`, "14px 24px 8px"),
+    signoff,
+  ].join("");
+  const html = layout({
+    title: subject,
+    preheader: "The app you signed up to hear about is open. Your first 30 days are free.",
+    body,
+    footerReason: "You are receiving this because you joined The Practice App waitlist on our website. We will only use your email to tell you about the launch.",
+    unsubUrl: BC_UNSUB,
+    unsubLabel: "Unsubscribe",
+  });
+  const text = [
+    `Hi ${BC_NAME},`, "",
+    "You joined the waitlist for The Practice App, and today it opens to everyone.",
+    "It scores every drill like a round, so you can see which shots cost you strokes.", "",
+    `Open it: ${APP_URL}/`,
+    "1. Create your account and look around with a sample player.",
+    "2. Start your 30-day free trial. You add a card but are not charged until the trial ends. Cancel any time in Settings.",
+    "3. iPhone: open in Safari, Share, Add to Home Screen. Android: open in Chrome and tap Install.", "",
+    `After the trial: ${PLANS.monthly.price} a month, ${PLANS.yearly.price} a year, or ${PLANS.yearly_coach.price} a year with a coach.`, "",
+    `Questions? Reply to this email or write to ${SUPPORT}.`, "", "Sam, The Practice App", "", `Unsubscribe: ${BC_UNSUB}`,
+  ].join("\n");
+  return { subject, html, text };
+}
+
+export function freeUsersEmail() {
+  const subject = "The Practice App: your free access, and one quick step";
+  const body = [
+    section(
+      `<h1 style="margin:0 0 14px;font-size:24px;line-height:1.25;color:${CREAM}">Your account stays free, for life.</h1>
+       ${p(`Hi ${BC_NAME},`)}
+       ${p("Thank you for being one of the first people to use The Practice App. It has just opened to the public with paid plans, and I want you to know that nothing changes for you.")}`,
+      "30px 24px 8px"
+    ),
+    section(
+      panel(
+        "One quick step",
+        `${p("We now confirm everyone's email address. The next time you open the app, tap the link in the verification email we send you. Check your spam folder if you do not see it, and use the same email you signed up with.", "margin:0 0 10px")}
+         ${small("It takes a few seconds, and your practice history stays exactly as it is.")}
+         ${button(APP_URL + "/", "Open the app")}`,
+        "#1f3a2d",
+        "#2f5240"
+      ),
+      "8px 24px 8px"
+    ),
+    section(img(`${IMG}/hero-phones-v2.jpg`, "Landing Zone and Pressure Three in The Practice App"), "6px 24px 4px"),
+    section(
+      `${h2("New since you last looked")}
+       ${bullets([
+         "<strong>Pressure Three</strong> and <strong>Streak</strong> on the range, and <strong>Landing Zone</strong> in the short game.",
+         "<strong>A tidier layout</strong> that fits on one screen, like a normal app.",
+         "<strong>A monthly summary email</strong> showing how your distance control, dispersion, short game and putting are changing. There is an unsubscribe link in each one.",
+       ])}`,
+      "14px 24px 4px"
+    ),
+    section(
+      `${p("<strong>Your feedback matters most.</strong> As one of the first users, what you tell me shapes what gets built next. If something is confusing, broken or missing, just hit reply.", "margin:0")}`,
+      "10px 24px 4px"
+    ),
+    signoff,
+  ].join("");
+  const html = layout({
+    title: subject,
+    preheader: "Nothing changes for you, your account is still free. One quick step to keep it that way.",
+    body,
+    footerReason: "You are receiving this because you have a free account on The Practice App.",
+    unsubUrl: BC_UNSUB,
+    unsubLabel: "Unsubscribe",
+  });
+  const text = [
+    `Hi ${BC_NAME},`, "",
+    "Thank you for being one of the first people to use The Practice App. It has just opened to the public with paid plans. Nothing changes for you: your account stays free, for life.", "",
+    "One quick step: the next time you open the app, tap the link in the verification email we send you (check spam, and use the email you signed up with).", "",
+    `Open the app: ${APP_URL}/`, "",
+    "New: Pressure Three, Streak and Landing Zone; a tidier one-screen layout; and a monthly practice summary email (with an unsubscribe link).", "",
+    "Your feedback matters most. Hit reply with anything confusing, broken or missing.", "", "Sam, The Practice App", "", `Unsubscribe: ${BC_UNSUB}`,
+  ].join("\n");
   return { subject, html, text };
 }
 
