@@ -53,7 +53,7 @@ function layout({ title, preheader, body, footerReason, unsubUrl, unsubLabel = "
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#1C1C1A;border-radius:16px;overflow:hidden;border:1px solid #2e2e2b">
   <tr><td style="background:#1C1C1A;padding:20px 24px;border-bottom:1px solid #2e2e2b">
     <table role="presentation" cellpadding="0" cellspacing="0"><tr>
-      <td style="vertical-align:middle"><img src="${SITE_URL}/images/logo.jpg" width="38" height="38" alt="" style="display:block;border-radius:8px"></td>
+      <td style="vertical-align:middle"><img src="${SITE_URL}/images/email/logo-v2.png" width="38" height="38" alt="" style="display:block;border-radius:8px"></td>
       <td style="vertical-align:middle;padding-left:12px;color:${CREAM};font-size:16px;font-weight:700;letter-spacing:1.4px">THE PRACTICE APP</td>
       <td style="vertical-align:middle;padding-left:10px"><span style="display:inline-block;background:#D9AA4C;color:#1C1C1A;font-size:10px;font-weight:800;letter-spacing:1.2px;padding:3px 8px;border-radius:6px">PLAYER</span></td>
     </tr></table>
