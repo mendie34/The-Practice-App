@@ -1,7 +1,8 @@
 // The Practice App billing Worker.
 //
 // Endpoints
-//   POST /checkout   {plan: "monthly"|"yearly", coachId?}   -> {url}   Stripe Checkout (30-day trial, card up front)
+//   POST /checkout   {plan: "monthly"|"yearly", coachId? | referrerCode?}   -> {url}   Stripe Checkout (30-day trial, card up front)
+//   POST /referrer/check {code}                              -> {name}  validates an influencer/referrer code (referrers/{CODE})
 //   POST /portal                                             -> {url}   Stripe Customer Portal
 //   POST /webhook                                            Stripe webhook (signature verified)
 //   GET  /admin/payable?key=...                              referral fees ready to pay (needs ADMIN_KEY)
@@ -13,7 +14,8 @@
 //
 // Data written to Firestore (only this Worker writes them; see firestore.rules.billing):
 //   subscriptions/{uid}   status, plan, trial/period dates, Stripe ids
-//   referrals/{playerUid} coach referral ledger (one per player, ever)
+//   referrals/{playerUid} coach/referrer referral ledger (one per player, ever)
+//   referrers/{CODE}      you create these by hand in Firestore: {name, email?, active?}. Code = document id, UPPERCASE.
 
 import { welcomeEmail, cancelEmail, monthlyEmail, summariseMonth, lastMonthRange, unsubToken, sendEmail, SUMMARY_KEYS } from "./email.js";
 
@@ -251,6 +253,24 @@ async function ensureCustomer(env, user) {
   return { customerId: c.id, sub };
 }
 
+// Referrer (influencer) codes live in referrers/{CODE}. They get the same player discount and £5 fee as a coach,
+// but are just a name and a code: no account, no connection request.
+const normReferrerCode = (c) => String(c || "").toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 30);
+async function loadReferrer(env, rawCode) {
+  const code = normReferrerCode(rawCode);
+  if (code.length < 2) return null;
+  const r = await fsGet(env, `referrers/${code}`);
+  if (!r || r.active === false) return null;
+  return { code, name: r.name || "", email: (r.email || "").toLowerCase() };
+}
+async function handleReferrerCheck(request, env) {
+  await authUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const r = await loadReferrer(env, body.code);
+  if (!r) throw new HttpError(404, "That code isn't recognised.");
+  return json({ code: r.code, name: r.name });
+}
+
 async function handleCheckout(request, env) {
   const user = await authUser(request, env);
   const body = await request.json().catch(() => ({}));
@@ -276,11 +296,20 @@ async function handleCheckout(request, env) {
     coach = { id: body.coachId, name: c.name || "", email: (c.email || "").toLowerCase() };
   }
 
-  const lookup = plan === "monthly" ? env.PRICE_MONTHLY : coach ? env.PRICE_YEARLY_COACH : env.PRICE_YEARLY;
+  // Or a referrer code instead (a coach takes priority if both are sent): same discount, no account link.
+  let referrer = null;
+  if (!coach && body.referrerCode) {
+    referrer = await loadReferrer(env, body.referrerCode);
+    if (!referrer) throw new HttpError(400, "That referral code isn't recognised.");
+    if (referrer.email && user.email && referrer.email === user.email) throw new HttpError(400, "You can't use your own referral code.");
+  }
+  const discounted = !!(coach || referrer);
+
+  const lookup = plan === "monthly" ? env.PRICE_MONTHLY : discounted ? env.PRICE_YEARLY_COACH : env.PRICE_YEARLY;
   const priceId = await priceIdForLookup(env, lookup);
-  const finalPlan = plan === "yearly" && coach ? "yearly_coach" : plan;
+  const finalPlan = plan === "yearly" && discounted ? "yearly_coach" : plan;
   const origin = pickOrigin(request, env);
-  const meta = { uid: user.uid, plan: finalPlan, coachId: coach ? coach.id : "" };
+  const meta = { uid: user.uid, plan: finalPlan, coachId: coach ? coach.id : "", referrerCode: referrer ? referrer.code : "" };
   const trialDays = !(sub && sub.trialUsed) ? Number(env.TRIAL_DAYS || 30) : 0;
 
   const params = {
@@ -352,6 +381,7 @@ async function syncSubscription(env, sub) {
   const lookup = item && item.price && item.price.lookup_key;
   const plan = planFromLookup(env, lookup) || (sub.metadata && sub.metadata.plan) || null;
   const coachId = (sub.metadata && sub.metadata.coachId) || "";
+  const referrerCode = (sub.metadata && sub.metadata.referrerCode) || "";
   await fsSet(env, `subscriptions/${uid}`, {
     uid,
     customerId: sub.customer,
@@ -360,6 +390,7 @@ async function syncSubscription(env, sub) {
     plan,
     coachRate: plan === "yearly_coach",
     coachId,
+    referrerCode,
     trialUsed: true,
     trialEnd: sub.trial_end ? sub.trial_end * 1000 : null,
     currentPeriodEnd: periodEndOf(sub),
@@ -386,9 +417,35 @@ async function voidReferral(env, uid, reason) {
 
 async function createReferralIfEligible(env, uid, session) {
   const coachId = session.metadata && session.metadata.coachId;
-  if (!coachId) return;
+  const referrerCode = session.metadata && session.metadata.referrerCode;
+  if (!coachId && !referrerCode) return;
   if (await fsGet(env, `referrals/${uid}`)) return; // one fee per player, ever
   const customerEmail = ((session.customer_details && session.customer_details.email) || "").toLowerCase();
+  if (!coachId) {
+    // Influencer / referrer: ledger entry keyed to "ref:CODE" so it groups in /admin/payable like a coach.
+    const r = await loadReferrer(env, referrerCode);
+    if (!r) return;
+    if (customerEmail && r.email && r.email === customerEmail) return;
+    if (customerEmail && (await fsGet(env, `freeAccess/${customerEmail}`))) return;
+    await fsSet(env, `referrals/${uid}`, {
+      playerId: uid,
+      playerEmail: customerEmail,
+      kind: "referrer",
+      referrerCode: r.code,
+      coachId: `ref:${r.code}`,
+      coachName: r.name,
+      coachEmail: r.email,
+      plan: session.metadata.plan || null,
+      status: "pending",
+      feePence: 500,
+      paidCount: 0,
+      paidInvoiceIds: [],
+      firstPaidAt: null,
+      payableAt: null,
+      createdAt: Date.now(),
+    });
+    return;
+  }
   const coach = await fsGet(env, `coaches/${coachId}`);
   if (!coach || coachId === uid) return;
   if (customerEmail && coach.email && String(coach.email).toLowerCase() === customerEmail) return;
@@ -697,7 +754,7 @@ async function handleAdminPayable(request, env) {
   const rows = await fsQueryEq(env, "referrals", "status", "payable");
   const byCoach = {};
   for (const r of rows) {
-    (byCoach[r.coachId] ||= { coachId: r.coachId, coachName: r.coachName, coachEmail: r.coachEmail, players: [], totalPounds: 0 });
+    (byCoach[r.coachId] ||= { coachId: r.coachId, kind: r.kind || "coach", referrerCode: r.referrerCode || undefined, coachName: r.coachName, coachEmail: r.coachEmail, players: [], totalPounds: 0 });
     byCoach[r.coachId].players.push({ playerId: r.playerId, playerEmail: r.playerEmail, plan: r.plan, payableSince: r.payableSince || r.payableAt });
     byCoach[r.coachId].totalPounds += (r.feePence || 500) / 100;
   }
@@ -733,6 +790,7 @@ export default {
       if (pathname === "/health") res = json({ ok: true });
       else if (pathname === "/checkout" && request.method === "POST") res = await handleCheckout(request, env);
       else if (pathname === "/portal" && request.method === "POST") res = await handlePortal(request, env);
+      else if (pathname === "/referrer/check" && request.method === "POST") res = await handleReferrerCheck(request, env);
       else if (pathname === "/webhook" && request.method === "POST") res = await handleWebhook(request, env);
       else if (pathname === "/admin/payable" && request.method === "GET") res = await handleAdminPayable(request, env);
       else if (pathname === "/admin/mark-paid" && request.method === "POST") res = await handleAdminMarkPaid(request, env);

@@ -56,9 +56,17 @@ async function call(path, body) {
 }
 
 // Opens Stripe Checkout (hosted page). plan: "monthly" | "yearly". coachId optional.
-export async function startCheckout(plan, coachId) {
-  const { url } = await call("/checkout", { plan, coachId: coachId || undefined });
+export async function startCheckout(plan, coachId, referrerCode) {
+  const { url } = await call("/checkout", { plan, coachId: coachId || undefined, referrerCode: referrerCode || undefined });
   window.location.href = url;
+}
+// Checks an influencer/referrer code with the billing Worker. Resolves {code, name} or null if not recognised.
+export async function checkReferrerCode(code) {
+  try {
+    return await call("/referrer/check", { code });
+  } catch (e) {
+    return null;
+  }
 }
 export async function openBillingPortal() {
   const { url } = await call("/portal", {});

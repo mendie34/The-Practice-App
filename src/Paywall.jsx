@@ -1,8 +1,8 @@
 import { useState, useEffect } from "react";
 import { COLORS, FONT_IMPORT, LOGO_SRC } from "./App.jsx";
 import { searchCoaches } from "./storage.js";
-import { pendingCoachCode, clearCoachCode } from "./referral.js";
-import { startCheckout, resendVerificationEmail, refreshVerification, PLAN_INFO, formatDate } from "./billing.js";
+import { pendingCoachCode, clearCoachCode, pendingReferrerCode, clearReferrerCode } from "./referral.js";
+import { startCheckout, resendVerificationEmail, refreshVerification, PLAN_INFO, formatDate, checkReferrerCode } from "./billing.js";
 
 const SYS = "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
 const shell = {
@@ -64,6 +64,8 @@ export default function Paywall({ user, profile, access, mode, onBackToReadOnly,
   const [coachQuery, setCoachQuery] = useState((profile && profile.pendingCoachQuery) || "");
   const [coaches, setCoaches] = useState([]);
   const [coach, setCoach] = useState(null);
+  const [referrerMatch, setReferrerMatch] = useState(null); // a recognised influencer/referrer code typed in the box
+  const [referrer, setReferrer] = useState(null); // the one applied: {code, name}
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [verifyState, setVerifyState] = useState("idle"); // idle | sent | checking | still
@@ -72,27 +74,34 @@ export default function Paywall({ user, profile, access, mode, onBackToReadOnly,
   useEffect(() => {
     let cancelled = false;
     const q = coachQuery.trim();
-    if (coach || q.length < 2) {
+    if (coach || referrer || q.length < 2) {
       setCoaches([]);
+      setReferrerMatch(null);
       setSearched(false);
       return;
     }
     const t = setTimeout(async () => {
       try {
-        const list = await searchCoaches(q);
+        const list = (await searchCoaches(q)).filter((c) => c.id !== user.uid).slice(0, 5);
+        // No coach matches: it may be an influencer / referral code instead.
+        const ref = !list.length && /^[A-Za-z0-9_-]{2,30}$/.test(q) ? await checkReferrerCode(q) : null;
         if (!cancelled) {
-          setCoaches(list.filter((c) => c.id !== user.uid).slice(0, 5));
+          setCoaches(list);
+          setReferrerMatch(ref);
           setSearched(true);
         }
       } catch (e) {
-        if (!cancelled) setCoaches([]);
+        if (!cancelled) {
+          setCoaches([]);
+          setReferrerMatch(null);
+        }
       }
     }, 300);
     return () => {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [coachQuery, coach, user.uid]);
+  }, [coachQuery, coach, referrer, user.uid]);
 
   // Arrived from a coach's invite link or QR code: fill the coach in. "Change" removes them.
   useEffect(() => {
@@ -110,14 +119,28 @@ export default function Paywall({ user, profile, access, mode, onBackToReadOnly,
     };
   }, [user.uid]);
 
-  const finalPlan = plan === "yearly" && coach ? "yearly_coach" : plan;
+  // Arrived from an influencer link (?ref=CODE): apply it if the code is real.
+  useEffect(() => {
+    const code = pendingReferrerCode();
+    if (!code) return;
+    let cancelled = false;
+    checkReferrerCode(code).then((r) => {
+      if (!cancelled && r) setReferrer(r);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user.uid]);
+
+  const discounted = !!(coach || referrer);
+  const finalPlan = plan === "yearly" && discounted ? "yearly_coach" : plan;
   const info = PLAN_INFO[finalPlan];
 
   async function go() {
     setBusy(true);
     setError(null);
     try {
-      await startCheckout(plan, coach ? coach.id : null);
+      await startCheckout(plan, coach ? coach.id : null, !coach && referrer ? referrer.code : null);
       // the browser is navigating to Stripe; leave busy on
     } catch (e) {
       setError(e.message);
@@ -166,15 +189,29 @@ export default function Paywall({ user, profile, access, mode, onBackToReadOnly,
             selected={plan === "yearly"}
             onSelect={setPlan}
             badge="SAVE 16%"
-            price={coach ? "£34.99" : "£39.99"}
+            price={discounted ? "£34.99" : "£39.99"}
             per="year"
-            note={coach ? "Coach rate applied" : null}
+            note={coach ? "Coach rate applied" : referrer ? "Referral rate applied" : null}
           />
         </div>
 
         <div style={{ marginTop: 18 }}>
-          <div style={{ ...small, letterSpacing: 1, marginBottom: 6 }}>PRACTISE WITH A COACH? (OPTIONAL)</div>
-          {coach ? (
+          <div style={{ ...small, letterSpacing: 1, marginBottom: 6 }}>COACH OR REFERRAL CODE? (OPTIONAL)</div>
+          {referrer && !coach ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 10, border: `1px solid ${COLORS.fairwayLight}`, borderRadius: 10, padding: "10px 12px", background: `${COLORS.fairway}22` }}>
+              <div style={{ flex: 1, fontSize: 14 }}>
+                Referral code {referrer.code}
+                <div style={small}>
+                  {plan === "yearly"
+                    ? `Yearly rate £34.99${referrer.name ? `, thanks to ${referrer.name}` : ""}.`
+                    : "The referral rate applies to the yearly plan."}
+                </div>
+              </div>
+              <button type="button" onClick={() => { setReferrer(null); setCoachQuery(""); clearReferrerCode(); }} style={{ background: "none", border: "none", color: COLORS.creamDim, textDecoration: "underline", cursor: "pointer", fontFamily: SYS, fontSize: 12 }}>
+                Change
+              </button>
+            </div>
+          ) : coach ? (
             <div style={{ display: "flex", alignItems: "center", gap: 10, border: `1px solid ${COLORS.fairwayLight}`, borderRadius: 10, padding: "10px 12px", background: `${COLORS.fairway}22` }}>
               <div style={{ flex: 1, fontSize: 14 }}>
                 {coach.name}
@@ -194,7 +231,7 @@ export default function Paywall({ user, profile, access, mode, onBackToReadOnly,
                 type="text"
                 value={coachQuery}
                 onChange={(e) => setCoachQuery(e.target.value)}
-                placeholder="Coach code, name or email"
+                placeholder="Coach name, email or code, or a referral code"
                 style={{ width: "100%", background: COLORS.turfDark, border: `1px solid ${COLORS.creamDim}33`, borderRadius: 8, color: COLORS.cream, fontFamily: SYS, fontSize: 16, padding: "10px 12px", boxSizing: "border-box" }}
               />
               {coaches.map((c) => (
@@ -208,7 +245,17 @@ export default function Paywall({ user, profile, access, mode, onBackToReadOnly,
                   {c.email ? <span style={{ ...small, marginLeft: 8 }}>{c.email}</span> : null}
                 </button>
               ))}
-              {searched && !coaches.length && <div style={{ ...small, marginTop: 6 }}>No registered coach found. You can skip this and add one later in Settings.</div>}
+              {referrerMatch && (
+                <button
+                  type="button"
+                  onClick={() => { setReferrer(referrerMatch); setReferrerMatch(null); }}
+                  style={{ display: "block", width: "100%", textAlign: "left", marginTop: 6, padding: "10px 12px", borderRadius: 8, border: `1px solid ${COLORS.fairwayLight}`, background: `${COLORS.fairway}22`, color: COLORS.cream, fontFamily: SYS, fontSize: 14, cursor: "pointer" }}
+                >
+                  Use referral code {referrerMatch.code}
+                  <span style={{ ...small, marginLeft: 8 }}>£5 off the yearly plan</span>
+                </button>
+              )}
+              {searched && !coaches.length && !referrerMatch && <div style={{ ...small, marginTop: 6 }}>No coach or referral code found. You can skip this and add a coach later in Settings.</div>}
             </>
           )}
         </div>

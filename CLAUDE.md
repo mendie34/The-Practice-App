@@ -136,6 +136,15 @@ wizard → sign-out → sign-in round trip against the live Cloudflare Pages dep
   removed (Settings keeps a "Clear all practice sessions" row). The coach connection request after checkout waits until
   the profile exists.
 
+## Referrer (influencer) codes (added 2026-12-12)
+- Paywall's coach box is now "Coach or referral code". If the text isn't a coach, the app asks the Worker (`POST /referrer/check`)
+  whether it is a referrer code. Also `?ref=CODE` links are remembered (`referral.js`) and auto-applied at the paywall.
+- Codes live in Firestore **`referrers/{CODE}`** (document id = UPPERCASE code), fields `name`, optional `email` (blocks self-use),
+  optional `active: false` to switch off. Only the Worker reads them (no client rules needed).
+- Same deal as a coach: yearly £34.99 (price `practice_yearly_coach`), £5 fee, same payable rules. No account link or connection request.
+  Ledger entry `referrals/{uid}` has `kind: "referrer"`, `referrerCode`, `coachId: "ref:CODE"`; `/admin/payable` groups it like a coach
+  (`kind` shows which). Subscription doc gets `referrerCode`. A coach takes priority if both are sent.
+
 ## Emails (added 2026-12-10)
 - **`stripe-worker/src/email.js`** — dark app-styled templates: `welcomeEmail`, `cancelEmail`, `monthlyEmail`, plus
   `summariseMonth`, `unsubToken`, `sendEmail` (Resend HTTP API). Images are hosted by the marketing site at

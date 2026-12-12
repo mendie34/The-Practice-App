@@ -241,5 +241,39 @@ ok((await r.json()).url === "https://portal.test", "portal session created");
   ok(!("emailMonthly" in (read("users/m2") || {})) , "bad unsubscribe token changes nothing");
   delete env.RESEND_API_KEY;
 }
+
+// ---- referrer (influencer) codes ----
+{
+  db.set("referrers/SAMGOLF", { name: typed("Sam Golf"), email: typed("sam@golf.com") });
+  db.set("referrers/OLDONE", { name: typed("Old One"), active: typed(false) });
+  const tkr = idToken("u10", "fan@x.com");
+  let rc = await call("/referrer/check", "POST", { code: "samgolf" }, tkr);
+  ok(rc.status === 200 && (await rc.json()).name === "Sam Golf", "referrer check is case-insensitive and returns the name");
+  ok((await call("/referrer/check", "POST", { code: "nope" }, tkr)).status === 404, "unknown referrer code rejected");
+  ok((await call("/referrer/check", "POST", { code: "OLDONE" }, tkr)).status === 404, "inactive referrer code rejected");
+  ok((await call("/referrer/check", "POST", { code: "SAMGOLF" })).status === 401, "referrer check needs sign-in");
+  rc = await call("/checkout", "POST", { plan: "yearly", referrerCode: "samgolf" }, tkr);
+  ok(rc.status === 200 && sessionsCreated.at(-1)["line_items[0][price]"] === "price_practice_yearly_coach", "referrer code gives the yearly discount price");
+  ok(sessionsCreated.at(-1)["metadata[referrerCode]"] === "SAMGOLF" && sessionsCreated.at(-1)["metadata[coachId]"] === "", "referrer code stored in metadata, no coach");
+  await call("/checkout", "POST", { plan: "monthly", referrerCode: "SAMGOLF" }, tkr);
+  ok(sessionsCreated.at(-1)["line_items[0][price]"] === "price_practice_monthly", "monthly stays full price with a referrer code");
+  ok((await call("/checkout", "POST", { plan: "yearly", referrerCode: "BAD" }, tkr)).status === 400, "bad referrer code blocks checkout");
+  ok((await call("/checkout", "POST", { plan: "yearly", referrerCode: "SAMGOLF" }, idToken("u11", "sam@golf.com"))).status === 400, "cannot use your own referrer code");
+  const c10 = "cus_r10"; stripeObjs.customers[c10] = { id: c10, metadata: { uid: "u10" } };
+  const rsub = { id: "sub_r10", customer: c10, status: "trialing", trial_end: 2000000000, cancel_at_period_end: false, current_period_end: 2000000000, metadata: { uid: "u10", plan: "yearly_coach", coachId: "", referrerCode: "SAMGOLF" }, items: { data: [{ price: { lookup_key: "practice_yearly_coach" } }] } };
+  stripeObjs.subs.sub_r10 = rsub;
+  await hook("checkout.session.completed", { mode: "subscription", customer: c10, subscription: "sub_r10", client_reference_id: "u10", metadata: rsub.metadata, customer_details: { email: "fan@x.com" } });
+  const lr = read("referrals/u10");
+  ok(lr && lr.kind === "referrer" && lr.referrerCode === "SAMGOLF" && lr.coachId === "ref:SAMGOLF" && lr.feePence === 500 && lr.status === "pending", "referrer ledger entry created (£5, pending)");
+  ok(read("subscriptions/u10").coachId === "" && read("subscriptions/u10").referrerCode === "SAMGOLF" && read("subscriptions/u10").coachRate === true, "subscription keeps referrer code, no coach link");
+  await hook("invoice.paid", { id: "in_r10", customer: c10, amount_paid: 3499, status_transitions: { paid_at: Math.floor(Date.now() / 1000) - 15 * 86400 }, lines: { data: [{ price: { lookup_key: "practice_yearly_coach" } }] } });
+  await worker.scheduled({ cron: "0 6 * * *" }, env, { waitUntil: (p) => p });
+  await new Promise((r) => setTimeout(r, 50));
+  const pay = await (await call("/admin/payable?key=adm", "GET")).json();
+  const grp = pay.coaches.find((c) => c.coachId === "ref:SAMGOLF");
+  ok(grp && grp.kind === "referrer" && grp.totalPounds === 5 && grp.players[0].playerId === "u10", "referrer appears in /admin/payable with £5 owed");
+  for (const k of ["subscriptions/u10", "referrals/u10"]) db.delete(k);
+}
+
 console.log(fails ? `\n${fails} FAILED` : "\nALL PASSED");
 process.exit(fails ? 1 : 0);
