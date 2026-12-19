@@ -6066,6 +6066,11 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
           <HomeScreen
             friendsBadge={friendsBadge}
             onNavigate={(s) => {
+              if (s === "analysisSummary") {
+                setAnalysisSection("coach");
+                setScreen("analysis");
+                return;
+              }
               if (s === "analysis") setAnalysisSection("hub");
               setScreen(s);
             }}
@@ -6911,7 +6916,7 @@ function Header({ screen, onSettings, onHome, onBack, backDestination }) {
         </div>
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-        {screen !== "home" && backDestination !== "home" && (
+        {screen !== "home" && (
           <button
             onClick={onBack}
             style={headerPillStyle}
@@ -7021,7 +7026,7 @@ function FriendRequestPopup({ links, onDismiss }) {
               padding: "12px 0",
               borderRadius: 10,
               border: "none",
-              background: COLORS.fairway,
+              background: CH_GREEN,
               color: COLORS.cream,
               fontFamily: font,
               fontSize: 14,
@@ -13024,7 +13029,7 @@ function WelcomeScreen({ profileName, data, onPick, onSkip }) {
           padding: "14px 0",
           borderRadius: 12,
           border: "none",
-          background: COLORS.fairway,
+          background: CH_GREEN,
           color: COLORS.cream,
           fontFamily: SYS_FONT,
           fontSize: 18,
@@ -13046,52 +13051,12 @@ function WelcomeScreen({ profileName, data, onPick, onSkip }) {
   );
 }
 
+const GAME_KEYS = ["range", "yardages", "shortgame", "putting"];
+
 function HomeScreen({ onNavigate, friendsBadge = 0 }) {
   const [infoKey, setInfoKey] = useState(null);
 
-  return (
-    <div>
-      <div style={{ marginBottom: 14 }}>
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, letterSpacing: 1.5 }}>
-          WELCOME BACK
-        </div>
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 26, marginTop: 2 }}>Pick a session</div>
-      </div>
-
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-        {TILE_META.map((t) =>
-          t.key === "friends" ? null : t.key === "compete" ? (
-            <div
-              key="compete-group"
-              style={{ gridColumn: "1 / -1", position: "relative", borderRadius: 14, padding: 12, boxSizing: "border-box", border: `1px solid ${COLORS.creamDim}22`, background: `${COLORS.turf}66` }}
-            >
-              <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontWeight: 700, fontSize: 15, letterSpacing: 0.5, color: COLORS.cream }}>COMPETE & COMPARE</div>
-              <HomeInfoButton onClick={() => setInfoKey("compete")} style={{ top: 8, right: 8 }} tooltipText={HOME_INFO.compete?.short} />
-              <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
-                {[
-                  { k: "f2f", label: "FACE TO FACE", sub: "Head-to-head on one device — Range, Putting, Short Game", screen: "competeChoose", Icon: CompeteIcon },
-                  { k: "remote", label: "REMOTE", sub: "Compare and compete remotely with friends", screen: "friendsHub", Icon: FriendsIcon },
-                ].map((b) => (
-                  <div
-                    key={b.k}
-                    onClick={() => onNavigate(b.screen)}
-                    style={{ position: "relative", flex: 1, cursor: "pointer", borderRadius: 11, padding: 10, boxSizing: "border-box", border: `1px solid ${COLORS.creamDim}22`, background: `${COLORS.turfDark}88`, minHeight: 96 }}
-                  >
-                    <div style={{ width: 28, height: 28, borderRadius: 8, background: `${COLORS.fairway}26`, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                      <b.Icon />
-                    </div>
-                    {b.k === "remote" && friendsBadge > 0 && (
-                      <div style={{ position: "absolute", top: 8, right: 8, minWidth: 20, height: 20, borderRadius: 10, background: COLORS.flag, color: COLORS.cream, fontFamily: "system-ui, sans-serif", fontSize: 11, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 6px", boxSizing: "border-box" }}>
-                        {friendsBadge}
-                      </div>
-                    )}
-                    <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontWeight: 700, fontSize: 14, letterSpacing: 0.5, color: COLORS.cream, marginTop: 8 }}>{b.label}</div>
-                    <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 9, color: COLORS.creamDim, marginTop: 3, lineHeight: 1.35 }}>{b.sub}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : (
+  const tileCard = (t, inner) => (
           <div
             key={t.key}
             onClick={() => onNavigate(t.screen)}
@@ -13103,7 +13068,7 @@ function HomeScreen({ onNavigate, friendsBadge = 0 }) {
               boxSizing: "border-box",
               cursor: "pointer",
               border: `1px solid ${COLORS.creamDim}22`,
-              background: `${COLORS.turf}66`,
+              background: inner ? `${COLORS.turfDark}88` : `${COLORS.turf}66`,
               display: "flex",
               flexDirection: "column",
               justifyContent: "space-between",
@@ -13182,7 +13147,78 @@ function HomeScreen({ onNavigate, friendsBadge = 0 }) {
               </div>
             </div>
           </div>
-          )
+  );
+
+
+  return (
+    <div>
+      <div style={{ marginBottom: 14 }}>
+        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, letterSpacing: 1.5 }}>
+          WELCOME BACK
+        </div>
+        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 26, marginTop: 2 }}>Pick a session</div>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+        {TILE_META.map((t) =>
+          t.key === "analysis" ? (
+            <div key="analysis-group" style={{ gridColumn: "1 / -1", position: "relative", borderRadius: 14, padding: 12, boxSizing: "border-box", border: `1px solid ${COLORS.creamDim}22`, background: `${COLORS.turf}66` }}>
+              <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontWeight: 700, fontSize: 15, letterSpacing: 0.5, color: COLORS.cream }}>ANALYSIS</div>
+              <HomeInfoButton onClick={() => setInfoKey("analysis")} style={{ top: 8, right: 8 }} tooltipText={HOME_INFO.analysis?.short} />
+              <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
+                {[
+                  { k: "area", label: "BY AREA", sub: "Range, Short Game and Putting, drill by drill", screen: "analysis", Icon: AnalysisIcon },
+                  { k: "summary", label: "DETAILED SUMMARY", sub: "Strengths, weaknesses and a plan to share with a coach", screen: "analysisSummary", Icon: OnCourseIcon },
+                ].map((b) => (
+                  <div key={b.k} onClick={() => onNavigate(b.screen)} style={{ flex: 1, cursor: "pointer", borderRadius: 11, padding: 10, boxSizing: "border-box", border: `1px solid ${COLORS.creamDim}22`, background: `${COLORS.turfDark}88`, minHeight: 96 }}>
+                    <div style={{ width: 28, height: 28, borderRadius: 8, background: `${COLORS.fairway}26`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                      <b.Icon />
+                    </div>
+                    <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontWeight: 700, fontSize: 14, letterSpacing: 0.5, color: COLORS.cream, marginTop: 8 }}>{b.label}</div>
+                    <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 9, color: COLORS.creamDim, marginTop: 3, lineHeight: 1.35 }}>{b.sub}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : t.key === "friends" ? null : t.key === "compete" ? (
+            <div
+              key="compete-group"
+              style={{ gridColumn: "1 / -1", position: "relative", borderRadius: 14, padding: 12, boxSizing: "border-box", border: `1px solid ${COLORS.creamDim}22`, background: `${COLORS.turf}66` }}
+            >
+              <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontWeight: 700, fontSize: 15, letterSpacing: 0.5, color: COLORS.cream }}>COMPETE & COMPARE</div>
+              <HomeInfoButton onClick={() => setInfoKey("compete")} style={{ top: 8, right: 8 }} tooltipText={HOME_INFO.compete?.short} />
+              <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
+                {[
+                  { k: "f2f", label: "FACE TO FACE", sub: "Head-to-head on one device — Range, Putting, Short Game", screen: "competeChoose", Icon: CompeteIcon },
+                  { k: "remote", label: "REMOTE", sub: "Compare and compete remotely with friends", screen: "friendsHub", Icon: FriendsIcon },
+                ].map((b) => (
+                  <div
+                    key={b.k}
+                    onClick={() => onNavigate(b.screen)}
+                    style={{ position: "relative", flex: 1, cursor: "pointer", borderRadius: 11, padding: 10, boxSizing: "border-box", border: `1px solid ${COLORS.creamDim}22`, background: `${COLORS.turfDark}88`, minHeight: 96 }}
+                  >
+                    <div style={{ width: 28, height: 28, borderRadius: 8, background: `${COLORS.fairway}26`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                      <b.Icon />
+                    </div>
+                    {b.k === "remote" && friendsBadge > 0 && (
+                      <div style={{ position: "absolute", top: 8, right: 8, minWidth: 20, height: 20, borderRadius: 10, background: COLORS.flag, color: COLORS.cream, fontFamily: "system-ui, sans-serif", fontSize: 11, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 6px", boxSizing: "border-box" }}>
+                        {friendsBadge}
+                      </div>
+                    )}
+                    <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontWeight: 700, fontSize: 14, letterSpacing: 0.5, color: COLORS.cream, marginTop: 8 }}>{b.label}</div>
+                    <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 9, color: COLORS.creamDim, marginTop: 3, lineHeight: 1.35 }}>{b.sub}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : GAME_KEYS.includes(t.key) ? (
+            t.key === "range" ? (
+              <div key="game-group" style={{ gridColumn: "1 / -1", position: "relative", borderRadius: 14, padding: 12, boxSizing: "border-box", border: `1px solid ${COLORS.creamDim}22`, background: `${COLORS.turf}66` }}>
+                <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontWeight: 700, fontSize: 15, letterSpacing: 0.5, color: COLORS.cream, marginBottom: 10 }}>WORK ON YOUR GAME</div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>{TILE_META.filter((x) => GAME_KEYS.includes(x.key)).map((x) => tileCard(x, true))}</div>
+              </div>
+            ) : null
+          ) : tileCard(t, false)
         )}
       </div>
 
@@ -25669,6 +25705,8 @@ export function ProfileSetupWizard({ onComplete, initialFirstName = "", initialS
 // The rules live in src/challenges.js; this is only the screens. See CLAUDE.md.
 // =====================================================================================
 
+// A deeper green than COLORS.fairway for the challenge buttons and popups (fairway read too bright there).
+const CH_GREEN = "#2F6B4F";
 const CH_FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
 
 function FriendsIcon() {
@@ -25688,7 +25726,7 @@ function chPrimaryBtn(disabled) {
     padding: "13px 0",
     borderRadius: 10,
     border: "none",
-    background: disabled ? `${COLORS.creamDim}33` : COLORS.fairway,
+    background: disabled ? `${COLORS.creamDim}33` : CH_GREEN,
     color: COLORS.cream,
     fontFamily: CH_FONT,
     fontSize: 14,
@@ -25840,8 +25878,8 @@ function ChallengeNewScreen({ friends, units, onSend, onCancel }) {
   const chip = (active) => ({
     padding: "9px 12px",
     borderRadius: 9,
-    border: `1px solid ${active ? COLORS.fairway : COLORS.creamDim + "33"}`,
-    background: active ? `${COLORS.fairway}33` : "transparent",
+    border: `1px solid ${active ? CH_GREEN : COLORS.creamDim + "33"}`,
+    background: active ? `${CH_GREEN}99` : "transparent",
     color: COLORS.cream,
     fontFamily: CH_FONT,
     fontSize: 12,
@@ -26093,7 +26131,7 @@ function ChallengeDetailScreen({ ch, myId, units, onAnswer, onPlay, onDelete }) 
             return (
               <div key={p.id} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", fontFamily: CH_FONT, fontSize: 14 }}>
                 <span style={{ color: COLORS.cream }}>{p.name}{p.id === myId ? " (you)" : ""}</span>
-                <span style={{ color: ch.results[p.id] ? COLORS.fairway : COLORS.creamDim, fontSize: 12 }}>{state}</span>
+                <span style={{ color: ch.results[p.id] ? COLORS.fairwayLight : COLORS.creamDim, fontSize: 12 }}>{state}</span>
               </div>
             );
           })}
