@@ -11986,9 +11986,8 @@ const TILE_META = [
     screen: "friendsHub",
     available: true,
     Icon: FriendsIcon,
-    wide: true,
   },
-  { key: "analysis", label: "ANALYSIS", subtitle: "Track your progress", screen: "analysis", available: true, Icon: AnalysisIcon },
+  { key: "analysis", label: "ANALYSIS", subtitle: "Track your progress", screen: "analysis", available: true, Icon: AnalysisIcon, wide: true },
 ];
 
 const HOME_INFO = {
@@ -13060,7 +13059,39 @@ function HomeScreen({ onNavigate, friendsBadge = 0 }) {
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-        {TILE_META.map((t) => (
+        {TILE_META.map((t) =>
+          t.key === "friends" ? null : t.key === "compete" ? (
+            <div
+              key="compete-group"
+              style={{ gridColumn: "1 / -1", position: "relative", borderRadius: 14, padding: 12, boxSizing: "border-box", border: `1px solid ${COLORS.creamDim}22`, background: `${COLORS.turf}66` }}
+            >
+              <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontWeight: 700, fontSize: 15, letterSpacing: 0.5, color: COLORS.cream }}>COMPETE & COMPARE</div>
+              <HomeInfoButton onClick={() => setInfoKey("compete")} style={{ top: 8, right: 8 }} tooltipText={HOME_INFO.compete?.short} />
+              <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
+                {[
+                  { k: "f2f", label: "FACE TO FACE", sub: "Head-to-head on one device — Range, Putting, Short Game", screen: "competeChoose", Icon: CompeteIcon },
+                  { k: "remote", label: "REMOTE", sub: "Compare and compete remotely with friends", screen: "friendsHub", Icon: FriendsIcon },
+                ].map((b) => (
+                  <div
+                    key={b.k}
+                    onClick={() => onNavigate(b.screen)}
+                    style={{ position: "relative", flex: 1, cursor: "pointer", borderRadius: 11, padding: 10, boxSizing: "border-box", border: `1px solid ${COLORS.creamDim}22`, background: `${COLORS.turfDark}88`, minHeight: 96 }}
+                  >
+                    <div style={{ width: 28, height: 28, borderRadius: 8, background: `${COLORS.fairway}26`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                      <b.Icon />
+                    </div>
+                    {b.k === "remote" && friendsBadge > 0 && (
+                      <div style={{ position: "absolute", top: 8, right: 8, minWidth: 20, height: 20, borderRadius: 10, background: COLORS.flag, color: COLORS.cream, fontFamily: "system-ui, sans-serif", fontSize: 11, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 6px", boxSizing: "border-box" }}>
+                        {friendsBadge}
+                      </div>
+                    )}
+                    <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontWeight: 700, fontSize: 14, letterSpacing: 0.5, color: COLORS.cream, marginTop: 8 }}>{b.label}</div>
+                    <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 9, color: COLORS.creamDim, marginTop: 3, lineHeight: 1.35 }}>{b.sub}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
           <div
             key={t.key}
             onClick={() => onNavigate(t.screen)}
@@ -13151,7 +13182,8 @@ function HomeScreen({ onNavigate, friendsBadge = 0 }) {
               </div>
             </div>
           </div>
-        ))}
+          )
+        )}
       </div>
 
       <HomeInfoModal infoKey={infoKey} onClose={() => setInfoKey(null)} />
