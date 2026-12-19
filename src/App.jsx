@@ -5964,7 +5964,10 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
           screen={screen}
           onSettings={() => setScreen("settings")}
           onHome={goHome}
-          onBack={() => setScreen(backTarget)}
+          onBack={() => {
+            if (screen === "analysis" && analysisSection !== "hub" && analysisSection !== "coach") setAnalysisSection(ANALYSIS_PARENT[analysisSection] || "hub");
+            else setScreen(backTarget);
+          }}
           backDestination={backTarget}
         />
 
@@ -9587,13 +9590,13 @@ function AnalysisScreen({
   return (
     <div>
       <div style={{ marginBottom: 16 }}>
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 24, letterSpacing: 1, lineHeight: 1 }}>ANALYSIS</div>
+        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 24, letterSpacing: 1, lineHeight: 1 }}>{section === "coach" ? "DETAILED SUMMARY" : "ANALYSIS"}</div>
         <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, marginTop: 2 }}>
-          Track your progress across every session
+          {section === "coach" ? "Strengths, weaknesses and a plan to share with a coach" : "Track your progress across every session"}
         </div>
       </div>
 
-      {section !== "hub" && (
+      {section !== "hub" && section !== "coach" && (
         <button
           className="no-print"
           onClick={() => onSectionChange(ANALYSIS_PARENT[section] || "hub")}
@@ -9647,7 +9650,7 @@ function AnalysisScreen({
       )}
 
       {section === "coach" && (
-        <CoachSummaryScreen
+        <DetailedSummaryScreen
           profileName={profileName}
           profileHandicap={profileHandicap}
           baselineHandicap={baselineHandicap}
@@ -9655,7 +9658,6 @@ function AnalysisScreen({
           teeHistory={teeHistory}
           shortGameHistory={shortGameHistory}
           puttingHistory={puttingHistory}
-          units={units}
         />
       )}
 
@@ -13152,11 +13154,10 @@ function HomeScreen({ onNavigate, friendsBadge = 0 }) {
 
   return (
     <div>
-      <div style={{ marginBottom: 14 }}>
+      <div style={{ marginBottom: 10 }}>
         <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, letterSpacing: 1.5 }}>
-          WELCOME BACK
+          WELCOME BACK - PICK A SESSION
         </div>
-        <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 26, marginTop: 2 }}>Pick a session</div>
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
@@ -26212,4 +26213,271 @@ function ChallengePopups({ invites, results, myId, onAnswer, onLater, onSeen, on
     );
   }
   return null;
+}
+
+// =====================================================================================
+// DETAILED SUMMARY (added 2026-12-19) — a full written overview of strengths, weaknesses and
+// a practice plan, from the player's own session data. No AI: plain rules over the same
+// analyses the rest of Analysis uses, so it works offline and every number can be traced.
+// =====================================================================================
+
+function buildDetailedReport({ profileName, profileHandicap, baselineLabel, periodLabel, range, tee, shortGame, putting, puttingCourse, sessionCounts }) {
+  const sections = [];
+  const sg = (v) => formatSG(v);
+  const trend = (d, th) => (Math.abs(d) < th ? "steady" : d > 0 ? "improving" : "declining");
+
+  // ---- at a glance ----
+  const glance = [];
+  if (range) glance.push({ label: "Distance control", value: `${sg(range.overallAvgSG)} SG/shot`, note: trend(range.trendDelta, 0.03), n: range.sessionCount, sg: range.overallAvgSG });
+  if (tee) glance.push({ label: "Tee accuracy", value: `${tee.overallHitPct.toFixed(0)}% fairways`, note: trend(tee.trendDelta, 1), n: sessionCounts.tee, sg: null });
+  if (shortGame) glance.push({ label: "Short game", value: `${sg(shortGame.overallAvgSG)} SG/shot`, note: trend(shortGame.trendDelta, 0.03), n: sessionCounts.shortGame, sg: shortGame.overallAvgSG });
+  if (putting) glance.push({ label: "Putting (practice)", value: `${sg(putting.overallAvgSG)} SG/putt`, note: trend(putting.trendDelta, 0.03), n: putting.sessionCount, sg: putting.overallAvgSG });
+  if (puttingCourse) glance.push({ label: "Putting (on course)", value: `${sg(puttingCourse.overallAvgSG)} SG/putt`, note: trend(puttingCourse.trendDelta, 0.03), n: puttingCourse.sessionCount, sg: puttingCourse.overallAvgSG });
+
+  // ---- every bucket with enough shots, across areas, on one scale (strokes gained per shot) ----
+  const items = [];
+  if (range) range.buckets.filter((b) => b.count >= 3).forEach((b) => items.push({ area: "Range", name: `${b.label}y shots`, sg: b.avgSG, n: b.count, kind: "range", label: b.label }));
+  if (shortGame) shortGame.buckets.filter((b) => b.count >= 3).forEach((b) => items.push({ area: "Short game", name: `${LIE_LABELS[b.lie].toLowerCase()} lies`, sg: b.avgSG, n: b.count, kind: "short", lie: b.lie, avgFt: b.avgFt }));
+  [["Putting", putting]].forEach(([area, p]) => {
+    if (p) p.buckets.filter((b) => b.count >= 3).forEach((b) => items.push({ area, name: `${b.label}ft putts`, sg: b.avgSG, n: b.count, kind: "putt", label: b.label }));
+  });
+  const strengths = items.filter((i) => i.sg > 0).sort((a, b) => b.sg - a.sg).slice(0, 5);
+  const weaknesses = items.filter((i) => i.sg < 0).sort((a, b) => a.sg - b.sg).slice(0, 5);
+
+  // ---- headline ----
+  const rated = glance.filter((g) => g.sg !== null);
+  const bestArea = rated.length ? [...rated].sort((a, b) => b.sg - a.sg)[0] : null;
+  const worstArea = rated.length > 1 ? [...rated].sort((a, b) => a.sg - b.sg)[0] : null;
+  let headline = "";
+  if (bestArea && worstArea && bestArea.label !== worstArea.label) {
+    headline = `Your strongest area is ${bestArea.label.toLowerCase()} (${bestArea.value}) and your biggest leak is ${worstArea.label.toLowerCase()} (${worstArea.value}). `;
+  } else if (bestArea) {
+    headline = `So far your logged practice is in ${bestArea.label.toLowerCase()} (${bestArea.value}). `;
+  }
+  if (weaknesses[0]) headline += `The single costliest pattern is ${weaknesses[0].area.toLowerCase()}: ${weaknesses[0].name} at ${sg(weaknesses[0].sg)} per shot over ${weaknesses[0].n} shots. `;
+  headline += `Figures are strokes gained per shot against a ${baselineLabel} baseline; positive is better than that baseline.`;
+
+  // ---- patterns ----
+  const patterns = [];
+  if (range) patterns.push(`Distance control: on average you finish ${range.overallAvgMissPct.toFixed(0)}% of the target distance away from it, across ${range.shotCount} shots.`);
+  if (tee && tee.split && tee.split.n) {
+    const sp = tee.split;
+    const dir = sp.left + sp.right > 0 ? (sp.right > sp.left * 1.5 ? "mostly to the right" : sp.left > sp.right * 1.5 ? "mostly to the left" : "fairly evenly left and right") : null;
+    patterns.push(`Off the tee you hit ${sp.hit.toFixed(0)}% of fairways${dir ? `, and your misses go ${dir} (${sp.left.toFixed(0)}% left, ${sp.right.toFixed(0)}% right)` : ""}.`);
+    const clubs = (tee.buckets || []).filter((b) => b.count >= 3).sort((a, b) => b.hitPct - a.hitPct);
+    if (clubs.length > 1) patterns.push(`Best club off the tee: ${CLUB_LABELS[clubs[0].club]} (${clubs[0].hitPct.toFixed(0)}%). Weakest: ${CLUB_LABELS[clubs[clubs.length - 1].club]} (${clubs[clubs.length - 1].hitPct.toFixed(0)}%).`);
+  }
+  if (shortGame) {
+    const lies = shortGame.buckets.filter((b) => b.count >= 3);
+    if (lies.length) patterns.push(`Short game proximity: ${lies.map((b) => `${LIE_LABELS[b.lie].toLowerCase()} ${b.avgFt.toFixed(0)}ft`).join(", ")} from the hole on average.`);
+  }
+  if (putting) patterns.push(`Putting: ${putting.onePuttPct.toFixed(0)}% one-putts and ${putting.threePuttPct.toFixed(0)}% three-putts, averaging ${putting.overallAvgStrokes.toFixed(2)} putts per attempt.`);
+
+  // ---- plan ----
+  const plan = [];
+  const drillFor = (w) => {
+    if (w.kind === "range") return { title: `${w.label}y distance control`, how: `Distance Control, ${w.label}y band, 30 balls, 2 sessions a week.`, aim: `Lift ${w.name} from ${sg(w.sg)} towards 0.00 strokes gained per shot.` };
+    if (w.kind === "short") return { title: `${LIE_LABELS[w.lie].toLowerCase()} chips and pitches`, how: `Chip & Pitch, ${LIE_LABELS[w.lie].toLowerCase()} only, 15 shots a session, 2 sessions a week.`, aim: `Bring your average finish from ${w.avgFt.toFixed(0)}ft to ${Math.max(3, Math.round(w.avgFt * 0.8))}ft from the hole.` };
+    return { title: `${w.label}ft putting`, how: `Putting drills at ${w.label}ft, 20 putts a session, 2 sessions a week.`, aim: `Lift ${w.name} from ${sg(w.sg)} towards 0.00 strokes gained per putt.` };
+  };
+  const focus = weaknesses.slice(0, 3);
+  const weekSpans = ["Weeks 1-2", "Weeks 2-3", "Weeks 3-4"];
+  focus.forEach((w, i) => {
+    const d = drillFor(w);
+    plan.push({ head: `${weekSpans[i]} · ${d.title}`, body: `${d.how} Aim: ${d.aim}` });
+  });
+  if (tee && tee.split && tee.split.n && tee.overallHitPct < 60) {
+    plan.push({ head: "Alongside · Tee accuracy", body: `One Tee Accuracy session a week (14 drives). Aim: lift fairways hit from ${tee.overallHitPct.toFixed(0)}% by 5 points and shrink the bigger miss side.` });
+  }
+  plan.push({ head: "Every week · Pressure", body: "One Pressure Three or Streak session (Range) or a Compete game to check the work holds up under pressure." });
+  plan.push({ head: "After 4 weeks", body: "Come back to this report with the same period selected and compare the weak areas above." });
+
+  // ---- questions for a coach ----
+  const questions = [];
+  focus.forEach((w) => {
+    if (w.kind === "range") questions.push(`Why might my ${w.label}y shots be costing me ${sg(w.sg)} strokes per shot? Is it strike, club selection or distance control?`);
+    else if (w.kind === "short") questions.push(`How can I improve my ${LIE_LABELS[w.lie].toLowerCase()} chips and pitches, where I finish ${w.avgFt.toFixed(0)}ft from the hole on average?`);
+    else questions.push(`What should I work on for ${w.label}ft putts: pace, line or setup?`);
+  });
+  if (tee && tee.split && tee.split.right + tee.split.left > 0 && Math.max(tee.split.left, tee.split.right) > 1.5 * Math.min(tee.split.left, tee.split.right)) {
+    questions.push(`My tee misses go ${tee.split.right > tee.split.left ? "right" : "left"}. Is that a face, path or alignment issue?`);
+  }
+  if (!questions.length) questions.push("What would you prioritise in my practice, given the numbers above?");
+
+  const total = glance.reduce((a, g) => a + (g.n || 0), 0);
+  const meta = `${profileName || "Player"}${profileHandicap !== null && profileHandicap !== undefined && profileHandicap !== "" ? ` · ${profileHandicap} handicap` : ""} · SG baseline ${baselineLabel} · ${periodLabel} · ${total} sessions · ${new Date().toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}`;
+
+  const text = [
+    "THE PRACTICE APP — PLAYER REPORT",
+    meta,
+    "",
+    "THE HEADLINE",
+    headline,
+    "",
+    "AT A GLANCE",
+    ...glance.map((g) => `- ${g.label}: ${g.value} (${g.note}, ${g.n} sessions)`),
+    "",
+    "STRENGTHS",
+    ...(strengths.length ? strengths.map((s) => `- ${s.area}, ${s.name}: ${sg(s.sg)} per shot (${s.n} shots)`) : ["- Not enough data yet (needs 3+ shots in a category)"]),
+    "",
+    "WEAKNESSES, WORST FIRST",
+    ...(weaknesses.length ? weaknesses.map((w, i) => `${i + 1}. ${w.area}, ${w.name}: ${sg(w.sg)} per shot (${w.n} shots)`) : ["- None below baseline yet"]),
+    "",
+    "PATTERNS",
+    ...patterns.map((p) => `- ${p}`),
+    "",
+    "4-WEEK PRACTICE PLAN",
+    ...plan.map((p) => `- ${p.head}: ${p.body}`),
+    "",
+    "QUESTIONS FOR A COACH",
+    ...questions.map((q, i) => `${i + 1}. ${q}`),
+  ].join("\n");
+
+  return { meta, headline, glance, strengths, weaknesses, patterns, plan, questions, text, total };
+}
+
+function DetailedSummaryScreen({ profileName, profileHandicap, baselineHandicap, rangeHistory, teeHistory, shortGameHistory, puttingHistory }) {
+  const [timescale, setTimescale] = useState("3m");
+  const [printMode, triggerPrint] = usePrintMode();
+  const [note, setNote] = useState("");
+
+  const f = (h) => filterByTimescale(h || [], timescale);
+  const rangeDist = f(rangeHistory).filter((s) => s.mode !== "rating");
+  const tee = f(teeHistory);
+  const sgH = f(shortGameHistory);
+  const putts = f(puttingHistory);
+  const puttPractice = putts.filter((s) => s.type !== "course");
+  const puttCourse = putts.filter((s) => s.type === "course");
+  const baselineLabel = BASELINE_OPTIONS.find((b) => b.key === baselineHandicap)?.label || "PGA TOUR";
+  const tsMonths = TIMESCALES.find((t) => t.key === timescale)?.months;
+  const periodLabel = !tsMonths ? "all time" : tsMonths === 1 ? "last month" : `last ${tsMonths} months`;
+
+  const report = buildDetailedReport({
+    profileName,
+    profileHandicap,
+    baselineLabel,
+    periodLabel,
+    range: computeAnalysis(rangeDist),
+    tee: tee.length ? computeTeeAccuracyAnalysis(tee) : null,
+    shortGame: sgH.length ? computeShortGameAnalysis(sgH) : null,
+    putting: puttPractice.length ? computePuttingAnalysis(puttPractice) : null,
+    puttingCourse: puttCourse.length ? computePuttingAnalysis(puttCourse) : null,
+    sessionCounts: { tee: tee.length, shortGame: sgH.length },
+  });
+
+  async function copyText() {
+    try {
+      await navigator.clipboard.writeText(report.text);
+      setNote("Copied — paste it into an email or message.");
+    } catch (e) {
+      setNote("Couldn't copy on this device — use Share or Print instead.");
+    }
+  }
+  async function shareText() {
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: "My Practice App report", text: report.text });
+      } catch (e) {}
+    } else {
+      copyText();
+    }
+  }
+
+  const font = "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+  const body = { fontFamily: "'Inter', sans-serif", fontSize: 13, lineHeight: 1.55, color: COLORS.cream, margin: 0 };
+  const line = { display: "flex", justifyContent: "space-between", gap: 10, padding: "7px 0", borderTop: `1px solid ${COLORS.creamDim}22`, fontFamily: "'Inter', sans-serif", fontSize: 13 };
+  const card = (title, children) => (
+    <Card style={{ marginTop: 10 }}>
+      <SectionLabel>{title}</SectionLabel>
+      <div style={{ marginTop: 6 }}>{children}</div>
+    </Card>
+  );
+
+  return (
+    <div>
+      <div className="no-print">
+        <TimescalePicker value={timescale} onChange={setTimescale} />
+      </div>
+
+      <Card style={{ padding: "16px" }}>
+        <div style={{ fontFamily: font, fontSize: 22, letterSpacing: 1 }}>PLAYER REPORT</div>
+        <div style={{ fontFamily: font, fontSize: 11, color: COLORS.creamDim, marginTop: 6, lineHeight: 1.6 }}>{report.meta}</div>
+      </Card>
+
+      {report.glance.length === 0 ? (
+        <div style={{ color: COLORS.creamDim, fontFamily: font, fontSize: 13, padding: "24px 0", lineHeight: 1.6 }}>
+          No practice sessions in this period yet. Log some Range, Short Game or Putting sessions, or pick a longer period, and the report fills in.
+        </div>
+      ) : (
+        <>
+          {card("THE HEADLINE", <p style={body}>{report.headline}</p>)}
+
+          {card(
+            "AT A GLANCE",
+            report.glance.map((g) => (
+              <div key={g.label} style={line}>
+                <span>{g.label}</span>
+                <span style={{ color: g.sg === null ? COLORS.cream : g.sg >= 0 ? COLORS.fairwayLight : COLORS.flag }}>
+                  {g.value} <span style={{ color: COLORS.creamDim, fontSize: 11 }}>· {g.note}</span>
+                </span>
+              </div>
+            ))
+          )}
+
+          {card(
+            "STRENGTHS",
+            report.strengths.length ? (
+              report.strengths.map((s, i) => (
+                <div key={i} style={line}>
+                  <span style={{ color: COLORS.fairwayLight }}>★ {s.area}, {s.name}</span>
+                  <span style={{ color: COLORS.creamDim }}>{formatSG(s.sg)} · {s.n}</span>
+                </div>
+              ))
+            ) : (
+              <p style={{ ...body, color: COLORS.creamDim }}>Nothing above your baseline yet with 3+ shots in a category.</p>
+            )
+          )}
+
+          {card(
+            "WEAKNESSES, WORST FIRST",
+            report.weaknesses.length ? (
+              report.weaknesses.map((w, i) => (
+                <div key={i} style={line}>
+                  <span style={{ color: COLORS.flag }}>{i + 1} · {w.area}, {w.name}</span>
+                  <span style={{ color: COLORS.creamDim }}>{formatSG(w.sg)} · {w.n}</span>
+                </div>
+              ))
+            ) : (
+              <p style={{ ...body, color: COLORS.creamDim }}>Nothing below your baseline yet with 3+ shots in a category.</p>
+            )
+          )}
+
+          {report.patterns.length > 0 && card("PATTERNS", report.patterns.map((p, i) => <p key={i} style={{ ...body, marginTop: i ? 8 : 0 }}>{p}</p>))}
+
+          {card(
+            "4-WEEK PRACTICE PLAN",
+            report.plan.map((p, i) => (
+              <div key={i} style={{ ...line, display: "block" }}>
+                <div style={{ fontFamily: font, fontSize: 13, color: COLORS.cream }}>{p.head}</div>
+                <div style={{ ...body, color: COLORS.creamDim, marginTop: 2, fontSize: 12 }}>{p.body}</div>
+              </div>
+            ))
+          )}
+
+          {card("QUESTIONS FOR A COACH", report.questions.map((q, i) => <p key={i} style={{ ...body, marginTop: i ? 8 : 0 }}>{i + 1}. {q}</p>))}
+
+          <div style={{ fontFamily: font, fontSize: 9, color: COLORS.creamDim, marginTop: 10, lineHeight: 1.5 }}>
+            Strengths and weaknesses use categories with at least 3 shots. Strokes gained figures are approximations from the baseline chosen in Settings, so read them as a guide, not a tour-calibrated measurement.
+          </div>
+
+          <div className="no-print" style={{ display: "flex", gap: 8, marginTop: 14 }}>
+            <button onClick={copyText} style={{ ...chGhostBtn(), flex: 1 }}>COPY TEXT</button>
+            <button onClick={shareText} style={{ ...chPrimaryBtn(false), flex: 1, width: "auto" }}>SEND TO COACH</button>
+          </div>
+          {note && <div className="no-print" style={{ fontFamily: font, fontSize: 11, color: COLORS.creamDim, marginTop: 8 }}>{note}</div>}
+          <SendReportButton onClick={triggerPrint} />
+        </>
+      )}
+    </div>
+  );
 }
