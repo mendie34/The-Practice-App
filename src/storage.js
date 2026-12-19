@@ -82,6 +82,8 @@ export const APP_DATA_KEYS = [
   "range:pressureSessions",
   "range:streakSessions",
   "shortgame:landingZoneSessions",
+  // Remote challenges (added 2026-12-19): this player's own copy of every challenge.
+  "challenges:list",
 ];
 
 let activeUid = null;
@@ -341,17 +343,26 @@ function friendLinkDocRef(uidA, uidB) {
 // coaches are a small, discoverable directory; players are not, so this behaves like a lookup
 // (name or email match) rather than a browsable list of every user.
 export async function searchPlayers(queryText, excludeUid) {
-  const q = (queryText || "").trim().toLowerCase();
+  const raw = (queryText || "").trim();
+  const q = raw.toLowerCase();
   if (!q) return [];
+  const asCode = normaliseCode(raw);
+  const looksLikeCode = /^PA[A-Z0-9]{6}$/.test(asCode);
+  const looksLikeEmail = q.includes("@");
   const snap = await getDocs(collection(db, "users"));
   const results = [];
   snap.forEach((d) => {
     if (d.id === excludeUid) return;
     const data = d.data();
     const name = (data.name || "").toLowerCase();
-    const email = (data.email || "").toLowerCase();
-    if (name.includes(q) || email.includes(q)) {
-      results.push({ id: d.id, name: data.name || "Player", email: data.email || "" });
+    // Emails are never shown, and are only ever matched EXACTLY (typing someone's full address finds
+    // that one person; typing part of one finds nobody). Names match as before.
+    const byName = !looksLikeEmail && !looksLikeCode && name.includes(q);
+    const byEmail = looksLikeEmail && (data.email || "").toLowerCase() === q;
+    const byCode = looksLikeCode && normaliseCode(coachCode(d.id)) === asCode;
+    if (byName || byEmail || byCode) {
+      // Enough to tell two "Sam Smith"s apart, and nothing private: handicap and home club/town.
+      results.push({ id: d.id, name: data.name || "Player", handicap: data.handicap ?? null, club: data.club || "" });
     }
   });
   return results.slice(0, 20);

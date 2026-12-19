@@ -35,7 +35,11 @@ import {
   shareCompeteWithFriend,
   loadCompeteInbox,
   clearCompeteInboxItems,
+  saveUserProfile,
+  getUserProfile,
 } from "./storage.js";
+import * as CH from "./challenges.js";
+import { coachCode } from "./coachCode.js";
 
 export const FONT_IMPORT = `@import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
 input, select, textarea { min-width: 0; box-sizing: border-box; }
@@ -849,8 +853,12 @@ const BACK_MAP = {
   competePuttingSetup: "competeChoose",
   competePuttingPlay: "competePuttingSetup",
   competePuttingSummary: "competePuttingSetup",
-  compareFriends: "competeChoose",
-  addFriend: "compareFriends",
+  friendsHub: "home",
+  challengeNew: "friendsHub",
+  challengePlay: "challengeDetail",
+  challengeDetail: "friendsHub",
+  compareFriends: "friendsHub",
+  addFriend: "friendsHub",
   compareResults: "compareFriends",
 };
 
@@ -3329,6 +3337,158 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
     return unsub;
   }, [profileId]);
 
+
+  // ===== Remote challenges (rules in src/challenges.js) =====
+  const [challenges, setChallenges] = useState([]);
+  const challengesRef = useRef([]);
+  const [challengeSyncing, setChallengeSyncing] = useState(false);
+  const [challengeError, setChallengeError] = useState("");
+  const [activeChallengeId, setActiveChallengeId] = useState(null);
+  const [laterChallengeIds, setLaterChallengeIds] = useState([]); // "LATER" on an invite: this session only
+
+  async function commitChallenges(list) {
+    challengesRef.current = list;
+    setChallenges(list);
+    try {
+      await window.storage.set(CH.CHALLENGE_LIST_KEY, JSON.stringify(list), false);
+    } catch (e) {
+      // non-fatal: kept in memory, saved again on the next change
+    }
+  }
+
+  // Sends messages to other players' compete inboxes. Returns the ids it couldn't reach.
+  async function sendChallengeMessages(outgoing) {
+    const failed = [];
+    await Promise.all(
+      outgoing.map(async ({ to, msg }) => {
+        const id = `${msg.cid}_${msg.kind}_${msg.who || "x"}${msg.relayed ? "_r" : ""}`;
+        try {
+          await shareCompeteWithFriend(profileId, to, CH.CHALLENGE_KEY, { id, ...msg });
+        } catch (e) {
+          failed.push(to);
+        }
+      })
+    );
+    return failed;
+  }
+
+  // When a challenge has finished, copy it into my normal Compete history so it shows up in
+  // History and Analysis like any other game.
+  async function saveFinishedChallenges(list) {
+    const setters = {
+      "compete:sessions": setCompeteHistory,
+      "compete:shortgame:sessions": setSgCompeteHistory,
+      "compete:putting:sessions": setPuttCompeteHistory,
+    };
+    let out = list;
+    for (const ch of list) {
+      const me = CH.meIn(ch, profileId);
+      if (ch.saved || !me || me.status !== "accepted" || !ch.results[profileId] || !CH.isComplete(ch)) continue;
+      try {
+        const { key, session } = CH.buildSession(ch, profileId, assignTiedPoints);
+        const res = await window.storage.get(key);
+        let arr = [];
+        try {
+          arr = res && res.value ? JSON.parse(res.value) : [];
+        } catch (e) {}
+        if (!arr.some((x) => x.id === session.id)) arr = [session, ...arr].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+        await window.storage.set(key, JSON.stringify(arr), false);
+        setters[key](arr);
+        out = out.map((c) => (c.cid === ch.cid ? { ...c, saved: true } : c));
+      } catch (e) {
+        // try again on the next check
+      }
+    }
+    return out;
+  }
+
+  // Looks for new challenge messages (invites, answers, results), applies them, passes on anything
+  // the creator has to relay, and saves finished games. Safe to run as often as you like.
+  async function syncChallenges() {
+    if (!profileId || exploreData) return;
+    setChallengeSyncing(true);
+    setChallengeError("");
+    try {
+      const inbox = await loadCompeteInbox(profileId);
+      const msgs = inbox.filter((i) => i.key === CH.CHALLENGE_KEY && i.session);
+      msgs.sort((a, b) => (a.session.kind === "invite" ? 0 : 1) - (b.session.kind === "invite" ? 0 : 1));
+      let list = challengesRef.current;
+      const outgoing = [];
+      for (const m of msgs) {
+        const r = CH.applyMessage(list, m.session, profileId);
+        list = r.list;
+        outgoing.push(...r.outgoing);
+      }
+      list = await saveFinishedChallenges(list);
+      await commitChallenges(list);
+      if (msgs.length) await clearCompeteInboxItems(profileId, msgs.map((i) => i.id));
+      if (outgoing.length) await sendChallengeMessages(outgoing);
+    } catch (e) {
+      setChallengeError("Couldn't check for challenges — check your connection and tap refresh.");
+    } finally {
+      setChallengeSyncing(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!profileId || exploreData) return;
+    const t = setInterval(syncChallenges, 60000);
+    const onVis = () => document.visibilityState === "visible" && syncChallenges();
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [profileId]);
+
+  // Returns an error message, or "" on success.
+  async function createChallenge({ game, invitees, settings, deadlineDays }) {
+    const ch = CH.newChallenge({ game, creator: { id: profileId, name: profileName || "Player" }, invitees, settings, deadlineDays });
+    const failed = await sendChallengeMessages(invitees.map((p) => ({ to: p.id, msg: CH.inviteMessage(ch) })));
+    if (failed.length === invitees.length) {
+      return "Couldn't send the challenge — check your connection and try again.";
+    }
+    await commitChallenges([ch, ...challengesRef.current]);
+    setActiveChallengeId(ch.cid);
+    setScreen("challengeDetail");
+    if (failed.length) {
+      const names = invitees.filter((p) => failed.includes(p.id)).map((p) => p.name).join(", ");
+      setChallengeError(`Sent, but couldn't reach ${names}. Remove and re-send to them later.`);
+    }
+    return "";
+  }
+
+  async function answerChallenge(cid, accept) {
+    const r = CH.answerChallenge(challengesRef.current, cid, profileId, accept);
+    await commitChallenges(r.list);
+    await sendChallengeMessages(r.outgoing);
+    if (accept) {
+      setActiveChallengeId(cid);
+      setScreen("challengeDetail");
+    }
+  }
+
+  async function submitChallengeResult(cid, values) {
+    const r = CH.submitResult(challengesRef.current, cid, profileId, values);
+    const saved = await saveFinishedChallenges(r.list);
+    await commitChallenges(saved);
+    await sendChallengeMessages(r.outgoing);
+    setScreen("challengeDetail");
+  }
+
+  async function markChallengeSeen(cid) {
+    await commitChallenges(challengesRef.current.map((c) => (c.cid === cid ? { ...c, seen: true } : c)));
+  }
+
+  async function removeChallenge(cid) {
+    await commitChallenges(challengesRef.current.filter((c) => c.cid !== cid));
+    setScreen("friendsHub");
+  }
+
+  const incomingInvites = challenges.filter((c) => CH.needsAnswer(c, profileId) && !laterChallengeIds.includes(c.cid));
+  const unseenResults = challenges.filter((c) => c.saved && !c.seen);
+  const friendsBadge = challenges.filter((c) => CH.needsAnswer(c, profileId) || CH.needsPlaying(c, profileId)).length + myFriendLinks.filter((l) => l.status === "pending" && l.direction === "received").length;
+
   // Carries the chosen "you + friends" list from CompareFriendsScreen to CompareResultsScreen —
   // simple prop-drilled state rather than overloading setScreen, since this is the one nav case
   // in the app that needs to hand data forward along with the screen change.
@@ -3493,6 +3653,14 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
       }
       setPuttCompeteLoaded(true);
 
+      // Remote challenges: my own copy of every challenge (see src/challenges.js).
+      let loadedChallenges = [];
+      try {
+        if (data["challenges:list"]) loadedChallenges = JSON.parse(data["challenges:list"]);
+      } catch (e) {}
+      challengesRef.current = loadedChallenges;
+      setChallenges(loadedChallenges);
+
       // Games friends recorded with me in them land in my compete inbox (see storage.js) — fold
       // them into my own history so the result shows up in my account too.
       try {
@@ -3515,11 +3683,12 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
             setter(merged);
             await window.storage.set(key, JSON.stringify(merged), false);
           }
-          await clearCompeteInboxItems(profileId, inbox.map((i) => i.id));
+          await clearCompeteInboxItems(profileId, inbox.filter((i) => i.key !== CH.CHALLENGE_KEY).map((i) => i.id));
         }
       } catch (e) {
         // non-fatal — inbox items stay put and are retried next launch
       }
+      if (profileId && !exploreData) syncChallenges();
     })();
   }, []);
 
@@ -5780,6 +5949,17 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
           onDismiss={(ids) => setDismissedRequestIds((prev) => [...prev, ...ids])}
         />
 
+        {!exploreData && (
+          <ChallengePopups
+            invites={pendingFriendRequests.length ? [] : incomingInvites}
+            results={pendingFriendRequests.length ? [] : unseenResults}
+            myId={profileId}
+            onAnswer={answerChallenge}
+            onLater={(ids) => setLaterChallengeIds((prev) => [...prev, ...ids])}
+            onSeen={markChallengeSeen}
+          />
+        )}
+
         <Header
           screen={screen}
           onSettings={() => setScreen("settings")}
@@ -5884,6 +6064,7 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
         )}
         {screen === "home" && welcomeDismissed && (
           <HomeScreen
+            friendsBadge={friendsBadge}
             onNavigate={(s) => {
               if (s === "analysis") setAnalysisSection("hub");
               setScreen(s);
@@ -6010,6 +6191,55 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
           />
         )}
 
+        {screen === "friendsHub" && (
+          <FriendsHubScreen
+            profileId={profileId}
+            myFriendLinks={myFriendLinks}
+            challenges={challenges}
+            syncing={challengeSyncing}
+            syncError={challengeError}
+            onSync={syncChallenges}
+            onNavigate={(s) => {
+              setChallengeError("");
+              setScreen(s);
+            }}
+            onOpenChallenge={(cid) => {
+              setActiveChallengeId(cid);
+              setScreen("challengeDetail");
+            }}
+          />
+        )}
+
+        {screen === "challengeNew" && (
+          <ChallengeNewScreen friends={approvedFriends} units={units} onSend={createChallenge} onCancel={() => setScreen("friendsHub")} />
+        )}
+
+        {screen === "challengeDetail" && CH.findChallenge(challenges, activeChallengeId) && (
+          <>
+            {challengeError && <div style={{ fontFamily: CH_FONT, fontSize: 12, color: COLORS.flag, marginBottom: 10 }}>{challengeError}</div>}
+            <ChallengeDetailScreen
+              ch={CH.findChallenge(challenges, activeChallengeId)}
+              myId={profileId}
+              units={units}
+              onAnswer={(accept) => answerChallenge(activeChallengeId, accept)}
+              onPlay={() => setScreen("challengePlay")}
+              onDelete={() => removeChallenge(activeChallengeId)}
+            />
+          </>
+        )}
+
+        {screen === "challengePlay" && CH.findChallenge(challenges, activeChallengeId) && (
+          <ChallengePlayScreen
+            key={activeChallengeId}
+            ch={CH.findChallenge(challenges, activeChallengeId)}
+            myId={profileId}
+            units={units}
+            onSaveProgress={(values) => commitChallenges(CH.saveProgress(challengesRef.current, activeChallengeId, values))}
+            onSubmit={(values) => submitChallengeResult(activeChallengeId, values)}
+            onBack={() => setScreen("challengeDetail")}
+          />
+        )}
+
         {screen === "compareFriends" && (
           <CompareFriendsScreen
             profileId={profileId}
@@ -6028,7 +6258,7 @@ export default function GolfPracticeApp({ onSwitchProfile, onCreateProfile, prof
             profileId={profileId}
             profileName={profileName}
             myFriendLinks={myFriendLinks}
-            onBack={() => setScreen("compareFriends")}
+            onBack={() => setScreen("friendsHub")}
           />
         )}
 
@@ -11749,10 +11979,24 @@ const TILE_META = [
     available: true,
     Icon: CompeteIcon,
   },
+  {
+    key: "friends",
+    label: "FRIENDS",
+    subtitle: "Compare and compete remotely with friends",
+    screen: "friendsHub",
+    available: true,
+    Icon: FriendsIcon,
+    wide: true,
+  },
   { key: "analysis", label: "ANALYSIS", subtitle: "Track your progress", screen: "analysis", available: true, Icon: AnalysisIcon },
 ];
 
 const HOME_INFO = {
+  friends: {
+    title: "FRIENDS",
+    short: "Compare and compete remotely with friends.",
+    body: "Add friends, compare your stats side by side, and send them a challenge in Range, Putting or Short Game. They accept or decline, then everyone plays the same shots in their own time. When all players have finished, the results pop up for everyone and are saved to your history.",
+  },
   range: {
     title: "THE RANGE",
     short: "Five games for your full swing — Distance Control, Tee Accuracy, 9-ball, Pressure Three and Streak.",
@@ -12803,7 +13047,7 @@ function WelcomeScreen({ profileName, data, onPick, onSkip }) {
   );
 }
 
-function HomeScreen({ onNavigate }) {
+function HomeScreen({ onNavigate, friendsBadge = 0 }) {
   const [infoKey, setInfoKey] = useState(null);
 
   return (
@@ -12821,6 +13065,7 @@ function HomeScreen({ onNavigate }) {
             key={t.key}
             onClick={() => onNavigate(t.screen)}
             style={{
+              gridColumn: t.wide ? "1 / -1" : undefined,
               position: "relative",
               borderRadius: 14,
               padding: 12,
@@ -12864,6 +13109,11 @@ function HomeScreen({ onNavigate }) {
                 }}
               >
                 SOON
+              </div>
+            )}
+            {t.key === "friends" && friendsBadge > 0 && (
+              <div style={{ position: "absolute", top: 10, right: 42, minWidth: 20, height: 20, borderRadius: 10, background: COLORS.flag, color: COLORS.cream, fontFamily: "system-ui, sans-serif", fontSize: 11, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 6px", boxSizing: "border-box" }}>
+                {friendsBadge}
               </div>
             )}
             <HomeInfoButton
@@ -18406,6 +18656,13 @@ function CompareFriendsScreen({ profileId, profileName, myFriendLinks, onOpenAdd
 }
 
 function AddFriendScreen({ profileId, profileName, myFriendLinks, onBack }) {
+  const [myClub, setMyClub] = useState("");
+  const [codeCopied, setCodeCopied] = useState(false);
+  useEffect(() => {
+    getUserProfile(profileId)
+      .then((p) => p && p.club && setMyClub(p.club))
+      .catch(() => {});
+  }, [profileId]);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -18444,9 +18701,40 @@ function AddFriendScreen({ profileId, profileName, myFriendLinks, onBack }) {
   return (
     <div>
       <div style={{ marginBottom: 16 }}>
-        <SectionLabel>COMPETE · COMPARE</SectionLabel>
+        <SectionLabel>FRIENDS · ADD</SectionLabel>
         <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 24, marginTop: 2 }}>Add a friend</div>
       </div>
+
+      <Card style={{ marginBottom: 14 }}>
+        <SectionLabel>YOUR FRIEND CODE</SectionLabel>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 6 }}>
+          <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 22, letterSpacing: 2 }}>{coachCode(profileId)}</div>
+          <button
+            onClick={() => {
+              const text = `Add me on The Practice App: my friend code is ${coachCode(profileId)} (Friends > Add a friend). https://app.thepracticeapp.co.uk`;
+              if (navigator.share) navigator.share({ text }).catch(() => {});
+              else if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => setCodeCopied(true));
+            }}
+            style={{ padding: "8px 12px", borderRadius: 8, border: `1px solid ${COLORS.creamDim}44`, background: "transparent", color: COLORS.cream, fontFamily: "system-ui, sans-serif", fontSize: 12, letterSpacing: 1, cursor: "pointer" }}
+          >
+            {codeCopied ? "COPIED" : "SHARE"}
+          </button>
+        </div>
+        <div style={{ fontFamily: "system-ui, sans-serif", fontSize: 11, color: COLORS.creamDim, marginTop: 8, lineHeight: 1.5 }}>
+          Friends can find you by this code, even if you share a name with someone else. Your email is never shown.
+        </div>
+        <div style={{ fontFamily: "system-ui, sans-serif", fontSize: 11, color: COLORS.creamDim, margin: "12px 0 4px", letterSpacing: 1 }}>YOUR HOME CLUB OR TOWN (OPTIONAL)</div>
+        <input
+          type="text"
+          value={myClub}
+          onChange={(e) => setMyClub(e.target.value)}
+          onBlur={() => saveUserProfile(profileId, { club: myClub.trim() }).catch(() => {})}
+          placeholder="e.g. Sunningdale, or Ascot"
+          maxLength={40}
+          style={{ width: "100%", background: COLORS.turfDark, border: `1px solid ${COLORS.creamDim}33`, borderRadius: 8, color: COLORS.cream, fontFamily: "'Inter', sans-serif", fontSize: 14, padding: "9px 12px", boxSizing: "border-box" }}
+        />
+        <div style={{ fontFamily: "system-ui, sans-serif", fontSize: 11, color: COLORS.creamDim, marginTop: 6 }}>Shown next to your name in friend search, with your handicap.</div>
+      </Card>
 
       <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
         <input
@@ -18454,7 +18742,7 @@ function AddFriendScreen({ profileId, profileName, myFriendLinks, onBack }) {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && runSearch(query)}
-          placeholder="Search by name or email"
+          placeholder="Name, friend code or full email"
           style={{
             flex: 1,
             background: COLORS.turfDark,
@@ -18492,8 +18780,8 @@ function AddFriendScreen({ profileId, profileName, myFriendLinks, onBack }) {
 
       {results === null && !loading && (
         <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, opacity: 0.75, lineHeight: 1.5 }}>
-          Search for a friend by name or email — unlike coaches, this doesn't browse every player
-          on the app, so you'll need at least a partial name or their email.
+          Search by name, or type a friend's code (like PA-ABC123) or their full email to find exactly them. Several players
+          with the same name? Their handicap and club show here, or ask them for their code.
         </div>
       )}
 
@@ -18515,9 +18803,18 @@ function AddFriendScreen({ profileId, profileName, myFriendLinks, onBack }) {
           return (
             <Card key={player.id} style={{ marginBottom: 8 }}>
               <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 18, color: COLORS.cream }}>{player.name}</div>
-              {player.email && (
-                <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, marginTop: 2 }}>
-                  {player.email}
+              {(player.handicap !== null && player.handicap !== undefined && player.handicap !== "") || player.club ? (
+                <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 12, color: COLORS.creamDim, marginTop: 3 }}>
+                  {[
+                    player.handicap !== null && player.handicap !== undefined && player.handicap !== "" ? `${player.handicap} handicap` : null,
+                    player.club || null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </div>
+              ) : (
+                <div style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", fontSize: 11, color: COLORS.creamDim, marginTop: 3, opacity: 0.7 }}>
+                  No handicap or club shared
                 </div>
               )}
               <div style={{ marginTop: 10 }}>
@@ -25333,4 +25630,516 @@ export function ProfileSetupWizard({ onComplete, initialFirstName = "", initialS
       </div>
     </div>
   );
+}
+
+// =====================================================================================
+// FRIENDS hub + REMOTE CHALLENGES (added 2026-12-19)
+// The rules live in src/challenges.js; this is only the screens. See CLAUDE.md.
+// =====================================================================================
+
+const CH_FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+
+function FriendsIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={COLORS.fairway} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="9" cy="8" r="3.2" />
+      <path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6" />
+      <circle cx="17" cy="9" r="2.5" />
+      <path d="M17 14.2c2.4 0 4 1.8 4 4.3" />
+    </svg>
+  );
+}
+
+function chPrimaryBtn(disabled) {
+  return {
+    width: "100%",
+    padding: "13px 0",
+    borderRadius: 10,
+    border: "none",
+    background: disabled ? `${COLORS.creamDim}33` : COLORS.fairway,
+    color: COLORS.cream,
+    fontFamily: CH_FONT,
+    fontSize: 14,
+    letterSpacing: 1,
+    cursor: disabled ? "default" : "pointer",
+  };
+}
+function chGhostBtn() {
+  return {
+    padding: "11px 14px",
+    borderRadius: 10,
+    border: `1px solid ${COLORS.creamDim}33`,
+    background: "transparent",
+    color: COLORS.cream,
+    fontFamily: CH_FONT,
+    fontSize: 13,
+    letterSpacing: 1,
+    cursor: "pointer",
+  };
+}
+
+function daysLeftText(ch, now = Date.now()) {
+  const ms = ch.deadline - now;
+  if (ms <= 0) return "deadline passed";
+  const d = Math.ceil(ms / 86400000);
+  return d === 1 ? "1 day left" : `${d} days left`;
+}
+
+function challengeStateText(ch, myId) {
+  const me = CH.meIn(ch, myId);
+  if (CH.isComplete(ch)) return "Finished";
+  if (me && me.status === "invited") return "Invited — answer to play";
+  if (me && me.status === "declined") return "You declined";
+  if (CH.activePlayers(ch).length < 2) return "Everyone else declined";
+  if (ch.results[myId]) {
+    const w = CH.waitingOn(ch).map((p) => p.name);
+    return `Waiting for ${w.join(", ")}`;
+  }
+  if (CH.isExpired(ch)) return "Deadline passed";
+  return `Your turn · ${daysLeftText(ch)}`;
+}
+
+function FriendsHubScreen({ profileId, myFriendLinks, challenges, syncing, syncError, onSync, onNavigate, onOpenChallenge }) {
+  const friends = myFriendLinks.filter((l) => l.status === "approved");
+  const requests = myFriendLinks.filter((l) => l.status === "pending" && l.direction === "received");
+  const live = challenges.filter((c) => !c.saved && CH.meIn(c, profileId)?.status !== "declined");
+  const finished = challenges.filter((c) => c.saved);
+  const row = (c) => (
+    <Card key={c.cid} onClick={() => onOpenChallenge(c.cid)} style={{ marginBottom: 8, cursor: "pointer" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+        <div style={{ fontFamily: CH_FONT, fontSize: 15, color: COLORS.cream }}>
+          {CH.GAME_INFO[c.game].label} · {c.settings.count} {c.game === "putting" ? "holes" : "shots"}
+        </div>
+        <div style={{ fontFamily: CH_FONT, fontSize: 10, color: COLORS.creamDim }}>{c.participants.length} players</div>
+      </div>
+      <div style={{ fontFamily: CH_FONT, fontSize: 12, color: COLORS.creamDim, marginTop: 4 }}>
+        {c.creatorId === profileId ? "You set this" : `From ${c.creatorName}`} · {challengeStateText(c, profileId)}
+      </div>
+    </Card>
+  );
+  return (
+    <div>
+      <div style={{ marginBottom: 14 }}>
+        <div style={{ fontFamily: CH_FONT, fontSize: 24, letterSpacing: 1, lineHeight: 1 }}>FRIENDS</div>
+        <div style={{ fontFamily: CH_FONT, fontSize: 11, color: COLORS.creamDim, marginTop: 2 }}>Compare and compete remotely with friends</div>
+      </div>
+
+      <button onClick={() => onNavigate("challengeNew")} disabled={friends.length === 0} style={chPrimaryBtn(friends.length === 0)}>
+        SEND A CHALLENGE
+      </button>
+      {friends.length === 0 && (
+        <div style={{ fontFamily: CH_FONT, fontSize: 11, color: COLORS.creamDim, marginTop: 6 }}>Add a friend first, then you can challenge them.</div>
+      )}
+      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+        <button onClick={() => onNavigate("compareFriends")} style={{ ...chGhostBtn(), flex: 1 }}>
+          COMPARE STATS
+        </button>
+        <button onClick={() => onNavigate("addFriend")} style={{ ...chGhostBtn(), flex: 1 }}>
+          ADD A FRIEND{requests.length ? ` (${requests.length})` : ""}
+        </button>
+      </div>
+
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "22px 0 8px" }}>
+        <SectionLabel>CHALLENGES</SectionLabel>
+        <button onClick={onSync} style={{ background: "none", border: "none", color: COLORS.creamDim, fontFamily: CH_FONT, fontSize: 11, letterSpacing: 1, cursor: "pointer", textDecoration: "underline" }}>
+          {syncing ? "CHECKING…" : "REFRESH"}
+        </button>
+      </div>
+      {syncError && <div style={{ fontFamily: CH_FONT, fontSize: 11, color: COLORS.flag, marginBottom: 8 }}>{syncError}</div>}
+      {live.length === 0 && finished.length === 0 && (
+        <div style={{ fontFamily: CH_FONT, fontSize: 12, color: COLORS.creamDim, lineHeight: 1.5 }}>
+          No challenges yet. Send one and your friends play the same shots in their own time. When everyone is done, the results pop up for all of you and are saved to your history.
+        </div>
+      )}
+      {live.map(row)}
+      {finished.length > 0 && (
+        <>
+          <div style={{ margin: "16px 0 8px" }}>
+            <SectionLabel>FINISHED</SectionLabel>
+          </div>
+          {finished.map(row)}
+        </>
+      )}
+
+      <div style={{ margin: "22px 0 8px" }}>
+        <SectionLabel>YOUR FRIENDS ({friends.length})</SectionLabel>
+      </div>
+      {friends.length === 0 ? (
+        <div style={{ fontFamily: CH_FONT, fontSize: 12, color: COLORS.creamDim }}>None yet.</div>
+      ) : (
+        <div style={{ fontFamily: CH_FONT, fontSize: 13, color: COLORS.cream, lineHeight: 1.9 }}>{friends.map((f) => f.friendName).join(" · ")}</div>
+      )}
+    </div>
+  );
+}
+
+const CHALLENGE_PRESETS = {
+  range: [
+    { label: "Short irons", minYds: 75, maxYds: 125 },
+    { label: "Mid irons", minYds: 125, maxYds: 175 },
+    { label: "Long clubs", minYds: 150, maxYds: 225 },
+  ],
+  putting: [
+    { label: "Short", minFt: 3, maxFt: 10 },
+    { label: "Mixed", minFt: 3, maxFt: 20 },
+    { label: "Long", minFt: 15, maxFt: 40 },
+  ],
+  shortgame: [
+    { label: "Close", minYds: 10, maxYds: 20 },
+    { label: "Mixed", minYds: 10, maxYds: 30 },
+    { label: "Far", minYds: 20, maxYds: 40 },
+  ],
+};
+const CHALLENGE_COUNTS = { range: [3, 5, 9], putting: [6, 9, 18], shortgame: [3, 6, 9] };
+
+function ChallengeNewScreen({ friends, units, onSend, onCancel }) {
+  const [game, setGame] = useState("range");
+  const [picked, setPicked] = useState([]);
+  const [presetIdx, setPresetIdx] = useState(1);
+  const [countIdx, setCountIdx] = useState(1);
+  const [days, setDays] = useState(7);
+  const [lies, setLies] = useState(["fairway", "rough", "bunker"]);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+
+  const preset = CHALLENGE_PRESETS[game][presetIdx];
+  const count = CHALLENGE_COUNTS[game][countIdx];
+  const rangeText = game === "putting" ? `${ftToUnitRound(preset.minFt, units)}-${ftToUnitRound(preset.maxFt, units)} ${shortUnitLabel(units)}` : `${ydsToUnitRound(preset.minYds, units)}-${ydsToUnitRound(preset.maxYds, units)} ${longUnitLabel(units)}`;
+  const chip = (active) => ({
+    padding: "9px 12px",
+    borderRadius: 9,
+    border: `1px solid ${active ? COLORS.fairway : COLORS.creamDim + "33"}`,
+    background: active ? `${COLORS.fairway}33` : "transparent",
+    color: COLORS.cream,
+    fontFamily: CH_FONT,
+    fontSize: 12,
+    letterSpacing: 0.5,
+    cursor: "pointer",
+  });
+  const label = (t) => (
+    <div style={{ margin: "18px 0 8px" }}>
+      <SectionLabel>{t}</SectionLabel>
+    </div>
+  );
+
+  async function go() {
+    setSending(true);
+    setError("");
+    const settings = { count, ...preset };
+    delete settings.label;
+    if (game === "shortgame") settings.lies = lies;
+    const err = await onSend({ game, invitees: picked.map((f) => ({ id: f.friendId, name: f.friendName })), settings, deadlineDays: days });
+    if (err) setError(err);
+    setSending(false);
+  }
+  const ok = picked.length >= 1 && (game !== "shortgame" || lies.length > 0) && !sending;
+
+  return (
+    <div>
+      <div style={{ marginBottom: 6 }}>
+        <SectionLabel>FRIENDS · CHALLENGE</SectionLabel>
+        <div style={{ fontFamily: CH_FONT, fontSize: 24, marginTop: 2 }}>New challenge</div>
+      </div>
+
+      {label("GAME")}
+      <div style={{ display: "flex", gap: 8 }}>
+        {Object.keys(CH.GAME_INFO).map((g) => (
+          <button key={g} onClick={() => { setGame(g); setPresetIdx(1); setCountIdx(1); }} style={{ ...chip(game === g), flex: 1 }}>
+            {CH.GAME_INFO[g].label}
+          </button>
+        ))}
+      </div>
+      <div style={{ fontFamily: CH_FONT, fontSize: 11, color: COLORS.creamDim, marginTop: 6 }}>{CH.GAME_INFO[game].rule}</div>
+
+      {label(`WHO (UP TO ${CH.MAX_CHALLENGE_PLAYERS - 1})`)}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        {friends.map((f) => {
+          const on = picked.some((p) => p.friendId === f.friendId);
+          return (
+            <button
+              key={f.friendId}
+              onClick={() => setPicked((prev) => (on ? prev.filter((p) => p.friendId !== f.friendId) : prev.length < CH.MAX_CHALLENGE_PLAYERS - 1 ? [...prev, f] : prev))}
+              style={chip(on)}
+            >
+              {f.friendName}
+            </button>
+          );
+        })}
+      </div>
+
+      {label(game === "putting" ? "PUTT LENGTH" : "DISTANCE")}
+      <div style={{ display: "flex", gap: 8 }}>
+        {CHALLENGE_PRESETS[game].map((p, i) => (
+          <button key={p.label} onClick={() => setPresetIdx(i)} style={{ ...chip(i === presetIdx), flex: 1 }}>
+            {p.label}
+          </button>
+        ))}
+      </div>
+      <div style={{ fontFamily: CH_FONT, fontSize: 11, color: COLORS.creamDim, marginTop: 6 }}>{rangeText}</div>
+
+      {game === "shortgame" && (
+        <>
+          {label("LIES")}
+          <div style={{ display: "flex", gap: 8 }}>
+            {["fairway", "rough", "bunker"].map((l) => (
+              <button key={l} onClick={() => setLies((prev) => (prev.includes(l) ? prev.filter((x) => x !== l) : [...prev, l]))} style={{ ...chip(lies.includes(l)), flex: 1 }}>
+                {LIE_LABELS[l]}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+
+      {label(game === "putting" ? "HOLES" : "SHOTS")}
+      <div style={{ display: "flex", gap: 8 }}>
+        {CHALLENGE_COUNTS[game].map((n, i) => (
+          <button key={n} onClick={() => setCountIdx(i)} style={{ ...chip(i === countIdx), flex: 1 }}>
+            {n}
+          </button>
+        ))}
+      </div>
+
+      {label("TIME TO FINISH")}
+      <div style={{ display: "flex", gap: 8 }}>
+        {CH.DEADLINE_DAYS.map((d) => (
+          <button key={d} onClick={() => setDays(d)} style={{ ...chip(d === days), flex: 1 }}>
+            {d} days
+          </button>
+        ))}
+      </div>
+      <div style={{ fontFamily: CH_FONT, fontSize: 11, color: COLORS.creamDim, marginTop: 6, lineHeight: 1.5 }}>
+        Everyone plays the same shots in their own time. If someone hasn't finished by then, the others' results are shown without them.
+      </div>
+
+      {error && <div style={{ fontFamily: CH_FONT, fontSize: 12, color: COLORS.flag, marginTop: 14, lineHeight: 1.5 }}>{error}</div>}
+      <div style={{ display: "flex", gap: 8, marginTop: 20 }}>
+        <button onClick={onCancel} style={{ ...chGhostBtn(), flex: 1 }}>CANCEL</button>
+        <button onClick={go} disabled={!ok} style={{ ...chPrimaryBtn(!ok), flex: 2 }}>
+          {sending ? "SENDING…" : `SEND TO ${picked.length || ""} FRIEND${picked.length === 1 ? "" : "S"}`}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ChallengePlayScreen({ ch, myId, units, onSaveProgress, onSubmit, onBack }) {
+  const [values, setValues] = useState(ch.progress || []);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const i = values.length;
+  const done = i >= ch.shots.length;
+  const shot = ch.shots[i];
+  const game = ch.game;
+
+  function record(v) {
+    const next = [...values, v];
+    setValues(next);
+    setInput("");
+    onSaveProgress(next);
+  }
+  function submitNumber() {
+    const n = parseFloat(input);
+    if (isNaN(n) || n < 0) return;
+    record(game === "range" ? unitToYds(n, units) : unitToFt(n, units));
+  }
+  async function finish() {
+    setBusy(true);
+    await onSubmit(values);
+    setBusy(false);
+  }
+
+  if (done) {
+    return (
+      <div style={{ textAlign: "center", paddingTop: 30 }}>
+        <div style={{ fontFamily: CH_FONT, fontSize: 24 }}>ALL DONE</div>
+        <div style={{ fontFamily: CH_FONT, fontSize: 12, color: COLORS.creamDim, margin: "10px 0 20px", lineHeight: 1.5 }}>
+          Hand in your {game === "putting" ? "putts" : "shots"}. Everyone sees the results once all players have finished.
+        </div>
+        <button onClick={finish} disabled={busy} style={chPrimaryBtn(busy)}>{busy ? "SENDING…" : "HAND IN MY RESULT"}</button>
+        <button onClick={() => { const v = values.slice(0, -1); setValues(v); onSaveProgress(v); }} style={{ ...chGhostBtn(), marginTop: 10 }}>UNDO LAST</button>
+      </div>
+    );
+  }
+
+  const targetText =
+    game === "putting" ? `${ftToUnitRound(shot.target, units)} ${shortUnitLabel(units)}` : `${ydsToUnitRound(shot.target, units)} ${longUnitLabel(units)}`;
+  return (
+    <div>
+      <div style={{ marginBottom: 10 }}>
+        <SectionLabel>{CH.GAME_INFO[game].label} CHALLENGE · {i + 1} OF {ch.shots.length}</SectionLabel>
+        <div style={{ fontFamily: CH_FONT, fontSize: 12, color: COLORS.creamDim, marginTop: 2 }}>vs {ch.participants.filter((p) => p.id !== myId).map((p) => p.name).join(", ")}</div>
+      </div>
+      <Card style={{ textAlign: "center", padding: "26px 16px" }}>
+        {game === "shortgame" && <div style={{ fontFamily: CH_FONT, fontSize: 13, color: COLORS.creamDim, letterSpacing: 1.5, marginBottom: 6 }}>{LIE_LABELS[shot.lie]}</div>}
+        <div style={{ fontFamily: CH_FONT, fontSize: 11, color: COLORS.creamDim, letterSpacing: 1.5 }}>{game === "putting" ? "PUTT" : "TARGET"}</div>
+        <div style={{ fontFamily: CH_FONT, fontSize: 52, lineHeight: 1.1 }}>{targetText}</div>
+      </Card>
+
+      {game === "putting" ? (
+        <div style={{ marginTop: 16 }}>
+          <div style={{ fontFamily: CH_FONT, fontSize: 12, color: COLORS.creamDim, marginBottom: 8, textAlign: "center" }}>How many putts did it take?</div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8 }}>
+            {[1, 2, 3, 4, 5, 6].map((n) => (
+              <button key={n} onClick={() => record(n)} style={{ ...chGhostBtn(), fontSize: 20, padding: "16px 0" }}>{n}</button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div style={{ marginTop: 16 }}>
+          <div style={{ fontFamily: CH_FONT, fontSize: 12, color: COLORS.creamDim, marginBottom: 8, textAlign: "center" }}>
+            {game === "range" ? `Where did it finish? (how far it carried, in ${longUnitLabel(units)})` : `How far from the hole? (${shortUnitLabel(units)})`}
+          </div>
+          <input
+            type="number"
+            inputMode="decimal"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && submitNumber()}
+            style={{ width: "100%", boxSizing: "border-box", background: COLORS.turfDark, border: `1px solid ${COLORS.creamDim}33`, borderRadius: 10, padding: "14px", color: COLORS.cream, fontSize: 22, textAlign: "center", fontFamily: CH_FONT }}
+          />
+          <button onClick={submitNumber} disabled={input === ""} style={{ ...chPrimaryBtn(input === ""), marginTop: 10 }}>NEXT</button>
+        </div>
+      )}
+      <div style={{ display: "flex", justifyContent: "space-between", marginTop: 16 }}>
+        <button onClick={onBack} style={{ background: "none", border: "none", color: COLORS.creamDim, fontFamily: CH_FONT, fontSize: 11, letterSpacing: 1, textDecoration: "underline", cursor: "pointer" }}>
+          SAVE & LEAVE
+        </button>
+        {i > 0 && (
+          <button onClick={() => { const v = values.slice(0, -1); setValues(v); onSaveProgress(v); }} style={{ background: "none", border: "none", color: COLORS.creamDim, fontFamily: CH_FONT, fontSize: 11, letterSpacing: 1, textDecoration: "underline", cursor: "pointer" }}>
+            UNDO LAST
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ChallengeTable({ ch, myId }) {
+  const t = CH.finalTable(ch, myId, assignTiedPoints);
+  return (
+    <div>
+      {t.rows.map((r) => (
+        <div key={r.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 0", borderBottom: `1px solid ${COLORS.creamDim}22` }}>
+          <div style={{ fontFamily: CH_FONT, fontSize: 16, color: r.rank === 1 ? COLORS.cream : COLORS.creamDim }}>
+            {r.rank === 1 ? "★ " : `${r.rank}. `}
+            {r.name}
+            {r.id === myId ? " (you)" : ""}
+          </div>
+          <div style={{ fontFamily: CH_FONT, fontSize: 15, color: COLORS.cream }}>{r.label}</div>
+        </div>
+      ))}
+      {t.dnf.length > 0 && <div style={{ fontFamily: CH_FONT, fontSize: 11, color: COLORS.creamDim, marginTop: 10 }}>Didn't finish: {t.dnf.join(", ")}</div>}
+      {t.declined.length > 0 && <div style={{ fontFamily: CH_FONT, fontSize: 11, color: COLORS.creamDim, marginTop: 4 }}>Declined: {t.declined.join(", ")}</div>}
+    </div>
+  );
+}
+
+function ChallengeDetailScreen({ ch, myId, units, onAnswer, onPlay, onDelete }) {
+  const me = CH.meIn(ch, myId);
+  const complete = CH.isComplete(ch);
+  const busy = false;
+  return (
+    <div>
+      <div style={{ marginBottom: 10 }}>
+        <SectionLabel>{CH.GAME_INFO[ch.game].label} CHALLENGE</SectionLabel>
+        <div style={{ fontFamily: CH_FONT, fontSize: 22, marginTop: 2 }}>
+          {ch.creatorId === myId ? "You set this" : `From ${ch.creatorName}`}
+        </div>
+        <div style={{ fontFamily: CH_FONT, fontSize: 12, color: COLORS.creamDim, marginTop: 2 }}>
+          {CH.GAME_INFO[ch.game].rule} · {ch.settings.count} {ch.game === "putting" ? "holes" : "shots"} · {complete ? "finished" : daysLeftText(ch)}
+        </div>
+      </div>
+
+      {complete ? (
+        <Card>
+          <ChallengeTable ch={ch} myId={myId} />
+        </Card>
+      ) : (
+        <Card>
+          {ch.participants.map((p) => {
+            const state = ch.results[p.id] ? "Finished" : p.status === "declined" ? "Declined" : p.status === "invited" ? "Not answered yet" : "Playing";
+            return (
+              <div key={p.id} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", fontFamily: CH_FONT, fontSize: 14 }}>
+                <span style={{ color: COLORS.cream }}>{p.name}{p.id === myId ? " (you)" : ""}</span>
+                <span style={{ color: ch.results[p.id] ? COLORS.fairway : COLORS.creamDim, fontSize: 12 }}>{state}</span>
+              </div>
+            );
+          })}
+          <div style={{ fontFamily: CH_FONT, fontSize: 11, color: COLORS.creamDim, marginTop: 8, lineHeight: 1.5 }}>Scores stay hidden until everyone has finished.</div>
+        </Card>
+      )}
+
+      <div style={{ marginTop: 16 }}>
+        {me && me.status === "invited" && (
+          <div style={{ display: "flex", gap: 8 }}>
+            <button onClick={() => onAnswer(false)} style={{ ...chGhostBtn(), flex: 1 }}>DECLINE</button>
+            <button onClick={() => onAnswer(true)} style={{ ...chPrimaryBtn(false), flex: 1 }}>ACCEPT</button>
+          </div>
+        )}
+        {CH.needsPlaying(ch, myId) && (
+          <button onClick={onPlay} style={chPrimaryBtn(busy)}>
+            {(ch.progress || []).length > 0 ? `CONTINUE (${ch.progress.length} OF ${ch.shots.length} DONE)` : "PLAY NOW"}
+          </button>
+        )}
+        {me && me.status === "accepted" && !ch.results[myId] && CH.isExpired(ch) && !complete && (
+          <div style={{ fontFamily: CH_FONT, fontSize: 12, color: COLORS.creamDim }}>The deadline has passed, so this one can't be played any more.</div>
+        )}
+        {ch.results[myId] && !complete && (
+          <div style={{ fontFamily: CH_FONT, fontSize: 12, color: COLORS.creamDim }}>You're done — waiting for {CH.waitingOn(ch).map((p) => p.name).join(", ")}.</div>
+        )}
+      </div>
+      <button onClick={onDelete} style={{ marginTop: 22, background: "none", border: "none", color: COLORS.creamDim, fontFamily: CH_FONT, fontSize: 11, letterSpacing: 1, textDecoration: "underline", cursor: "pointer" }}>
+        {complete ? "REMOVE FROM THIS LIST" : "LEAVE THIS CHALLENGE"}
+      </button>
+    </div>
+  );
+}
+
+function ChallengePopups({ invites, results, myId, onAnswer, onLater, onSeen, onOpen }) {
+  const shell = (children) => (
+    <div className="no-print" style={{ position: "fixed", inset: 0, background: "rgba(10,10,9,0.75)", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, zIndex: 65 }}>
+      <div style={{ width: "100%", maxWidth: 340, background: COLORS.turf, border: `1px solid ${COLORS.creamDim}33`, borderRadius: 14, padding: 20, textAlign: "center", maxHeight: "85dvh", overflowY: "auto" }}>{children}</div>
+    </div>
+  );
+  if (results.length > 0) {
+    const ch = results[0];
+    const t = CH.finalTable(ch, myId, assignTiedPoints);
+    const winner = t.rows[0];
+    return shell(
+      <>
+        <div style={{ fontFamily: CH_FONT, fontSize: 11, color: COLORS.creamDim, letterSpacing: 1.5 }}>CHALLENGE RESULTS · {CH.GAME_INFO[ch.game].label}</div>
+        <div style={{ fontFamily: CH_FONT, fontSize: 24, margin: "8px 0 4px" }}>{winner && winner.id === myId ? "YOU WON!" : `${(winner?.name || "").toUpperCase()} WINS`}</div>
+        <div style={{ textAlign: "left", marginTop: 8 }}>
+          <ChallengeTable ch={ch} myId={myId} />
+        </div>
+        <div style={{ fontFamily: CH_FONT, fontSize: 11, color: COLORS.creamDim, margin: "12px 0", lineHeight: 1.5 }}>Saved to your Compete history and Analysis.</div>
+        <button onClick={() => onSeen(ch.cid)} style={chPrimaryBtn(false)}>DONE</button>
+      </>
+    );
+  }
+  if (invites.length > 0) {
+    const ch = invites[0];
+    const others = ch.participants.filter((p) => p.id !== myId && p.id !== ch.creatorId).map((p) => p.name);
+    return shell(
+      <>
+        <div style={{ fontFamily: CH_FONT, fontSize: 11, color: COLORS.creamDim, letterSpacing: 1.5 }}>CHALLENGE{invites.length > 1 ? ` · 1 OF ${invites.length}` : ""}</div>
+        <div style={{ fontFamily: CH_FONT, fontSize: 24, margin: "8px 0 4px" }}>{(ch.creatorName || "A friend").toUpperCase()}</div>
+        <div style={{ fontFamily: CH_FONT, fontSize: 13, color: COLORS.cream, lineHeight: 1.5 }}>
+          challenges you at {CH.GAME_INFO[ch.game].label}: {ch.settings.count} {ch.game === "putting" ? "holes" : "shots"}.
+        </div>
+        <div style={{ fontFamily: CH_FONT, fontSize: 12, color: COLORS.creamDim, marginTop: 6, lineHeight: 1.5 }}>
+          {CH.GAME_INFO[ch.game].rule}. Play in your own time within {Math.max(1, Math.round((ch.deadline - ch.createdAt) / 86400000))} days.
+          {others.length ? ` Also playing: ${others.join(", ")}.` : ""}
+        </div>
+        <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
+          <button onClick={() => onAnswer(ch.cid, false)} style={{ ...chGhostBtn(), flex: 1 }}>DECLINE</button>
+          <button onClick={() => onAnswer(ch.cid, true)} style={{ ...chPrimaryBtn(false), flex: 1 }}>ACCEPT</button>
+        </div>
+        <button onClick={() => onLater(invites.map((c) => c.cid))} style={{ marginTop: 12, background: "none", border: "none", color: COLORS.creamDim, fontFamily: CH_FONT, fontSize: 11, letterSpacing: 1, textDecoration: "underline", cursor: "pointer" }}>
+          LATER
+        </button>
+      </>
+    );
+  }
+  return null;
 }
