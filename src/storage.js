@@ -78,7 +78,11 @@ export const APP_DATA_KEYS = [
   // moving a device's data into a new account all silently skipped 9-ball rounds.
   "range:nineBallSessions",
   "range:nineBallActive",
-  ];
+  // Pressure Three, Streak and Landing Zone (added 2026-12-10): same reason as the 9-ball keys above.
+  "range:pressureSessions",
+  "range:streakSessions",
+  "shortgame:landingZoneSessions",
+];
 
 let activeUid = null;
 
@@ -103,7 +107,11 @@ export function installWindowStorage(uid) {
     async get(key) {
       if (!activeUid) return null;
       const snap = await getDoc(appDataDocRef(activeUid, key));
-      return snap.exists() ? snap.data().value : null;
+      // App.jsx (the 9-ball game, Pressure Three, Streak, Landing Zone, Start Line, Pace Control) reads
+      // the result as `res.value`, the shape of the original artifact storage. Returning the bare
+      // string made `res.value` undefined, so those screens loaded nothing and every save replaced
+      // the saved history with just the newest round.
+      return snap.exists() ? { key, value: snap.data().value } : null;
     },
     // The third argument (used throughout App.jsx, always passed as `false`) belonged to the
     // real deployed storage.js's own signature; it's accepted and ignored here for compatibility.

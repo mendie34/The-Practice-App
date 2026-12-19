@@ -16525,10 +16525,11 @@ function baselineLabelFor(key) {
 }
 
 // The hit window comes from the active baseline's distance bands (Settings): Pressure Three uses
-// the PAR band, Streak the wider BOGEY band. Returns a % of the target distance.
+// the BIRDIE band (one tier tighter than Par: three in a row under pressure should be hard), Streak the
+// wider BOGEY band. Returns a % of the target distance.
 function rangeGameWindowPct(kind) {
   const bands = DISTANCE_SCORE_BAND_SETS[currentBaselineKey] || DISTANCE_SCORE_BAND_SETS.tour;
-  const b = bands.find((x) => x.label === (kind === "pressure" ? "PAR" : "BOGEY"));
+  const b = bands.find((x) => x.label === (kind === "pressure" ? "BIRDIE" : "BOGEY"));
   return b ? b.maxMissPct : 7;
 }
 
@@ -16875,7 +16876,7 @@ function RangeGameScreen({ kind, units }) {
           <SectionLabel>YOUR WINDOW — {baselineLabelFor(currentBaselineKey).toUpperCase()} BASELINE</SectionLabel>
           <div style={{ fontFamily: DISP_FONT, fontSize: 26, marginTop: 4, color: COLORS.fairwayLight }}>within {winPct}%</div>
           <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 12, color: COLORS.creamDim, marginTop: 4, lineHeight: 1.5 }}>
-            The {isP3 ? "Par" : "Bogey"} distance band for your baseline. At {ydsToUnitRound(midYds, units)}
+            The {isP3 ? "Birdie" : "Bogey"} distance band for your baseline. At {ydsToUnitRound(midYds, units)}
             {unit} a hit is {ydsToUnitRound(exBand[0], units)} to {ydsToUnitRound(exBand[1], units)}
             {unit}. Change your baseline in Settings.
           </div>
@@ -16938,7 +16939,7 @@ function RangeGameScreen({ kind, units }) {
     const c = rangeGameCounts(shots);
     return (
       <div>
-        <RgHeader title={isP3 ? "ROUND COMPLETE" : "STREAK OVER"} subtitle={`${c.n} shots · ${baselineLabelFor(run.baseline)} ${isP3 ? "Par" : "Bogey"} band, within ${run.winPct}%`} />
+        <RgHeader title={isP3 ? "ROUND COMPLETE" : "STREAK OVER"} subtitle={`${c.n} shots · ${baselineLabelFor(run.baseline)} ${isP3 ? "Birdie" : "Bogey"} band, within ${run.winPct}%`} />
         <Card style={{ marginBottom: 12 }}>
           <div style={{ textAlign: "center", marginBottom: 12 }}>
             <div style={{ fontFamily: DISP_FONT, fontSize: 64, lineHeight: 1, color: COLORS.fairwayLight }}>{isP3 ? c.banked : c.best}</div>
@@ -16977,7 +16978,7 @@ function RangeGameScreen({ kind, units }) {
             badge: isP3 ? "PRESSURE THREE" : "STREAK",
             hero: String(isP3 ? c.banked : c.best),
             heroLabel: isP3 ? (c.banked === 1 ? "SET BANKED" : "SETS BANKED") : "BEST STREAK",
-            sub: `${c.n} shots · ${baselineLabelFor(run.baseline)} ${isP3 ? "Par" : "Bogey"} band, within ${run.winPct}%`,
+            sub: `${c.n} shots · ${baselineLabelFor(run.baseline)} ${isP3 ? "Birdie" : "Bogey"} band, within ${run.winPct}%`,
             left: c.s,
             mid: c.h,
             right: c.l,
